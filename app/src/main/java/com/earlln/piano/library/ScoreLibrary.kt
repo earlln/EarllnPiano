@@ -282,7 +282,7 @@ object ScoreLibrary {
             if (!hasFolder(folder)) {
                 throw SyncException(SyncException.Kind.MISSING, "저장소에 없는 악보입니다. (다른 기기에서 삭제되었을 수 있음)")
             }
-            writeFiles(folder, listOf(NewFile("meta.json", metaJson(meta))), "악보 정보 수정: $folder") { _, _ -> }
+            writeFiles(folder, listOf(NewFile("meta.json", metaJson(meta))), "악보 정보 수정: $folder", onProgress = { _, _ -> })
         }
         _state.value.scores.firstOrNull { it.id == folder }
     }
