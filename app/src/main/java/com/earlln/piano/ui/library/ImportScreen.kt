@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Button
@@ -84,6 +85,11 @@ fun ImportScreen(
     var captureUri by remember { mutableStateOf<Uri?>(null) }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        viewModel.add(uris)
+    }
+    // The phone's file browser: walk its folders (Downloads, Documents, a drive…) and pick
+    // any number of images and PDFs.
+    val browse = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         viewModel.add(uris)
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
@@ -173,7 +179,8 @@ fun ImportScreen(
         item {
             Text(
                 "캡처나 사진을 여러 장 고르면 순서대로 페이지가 됩니다. 불필요한 부분은 자동으로 잘리고, " +
-                    "종이 사진은 반듯하게 펴집니다. 미리보기를 누르면 직접 고칠 수 있습니다.",
+                    "종이 사진은 반듯하게 펴집니다. 미리보기를 누르면 직접 고칠 수 있습니다. " +
+                    "PDF는 '파일에서 찾기'로 고르면 원본 그대로 저장됩니다.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -186,13 +193,28 @@ fun ImportScreen(
                     Text("사진·캡처 고르기")
                 }
                 OutlinedButton(enabled = !busy, onClick = {
+                    try {
+                        browse.launch(arrayOf("image/*", "application/pdf"))
+                    } catch (e: android.content.ActivityNotFoundException) {
+                        message = "이 기기에서 파일 탐색기를 열 수 없습니다."
+                    }
+                }) {
+                    Icon(Icons.Filled.FolderOpen, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("파일에서 찾기")
+                }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(enabled = !busy, onClick = {
                     val uri = ImageIo.createCaptureUri(context)
                     captureUri = uri
                     camera.launch(uri)
                 }) {
                     Icon(Icons.Filled.PhotoCamera, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("찍기")
+                    Text("카메라로 찍기")
                 }
             }
         }
@@ -208,15 +230,25 @@ fun ImportScreen(
                         modifier = Modifier
                             .size(width = 72.dp, height = 96.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .clickable { editing = page.id },
+                            .clickable { if (!page.isPdf) editing = page.id },
                     )
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("${index + 1}쪽", fontWeight = FontWeight.Bold)
+                        Text("${index + 1}번째", fontWeight = FontWeight.Bold)
                         Text(
-                            if (page.photo) "사진 · 펴짐" else "캡처",
+                            when {
+                                page.isPdf -> "PDF · ${page.pdfPages}쪽 · 원본 그대로"
+                                page.photo -> "사진 · 펴짐"
+                                else -> "캡처"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            page.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
                         )
                     }
                     IconButton(enabled = index > 0, onClick = { viewModel.move(index, -1) }) {
@@ -225,7 +257,9 @@ fun ImportScreen(
                     IconButton(enabled = index < pages.lastIndex, onClick = { viewModel.move(index, 1) }) {
                         Icon(Icons.Filled.ArrowDownward, contentDescription = "뒤로")
                     }
-                    IconButton(onClick = { editing = page.id }) { Icon(Icons.Filled.Crop, contentDescription = "자르기 편집") }
+                    if (!page.isPdf) {
+                        IconButton(onClick = { editing = page.id }) { Icon(Icons.Filled.Crop, contentDescription = "자르기 편집") }
+                    }
                     IconButton(onClick = { viewModel.remove(page.id) }) { Icon(Icons.Filled.Close, contentDescription = "삭제") }
                 }
             }
@@ -265,7 +299,8 @@ fun ImportScreen(
                 message = null
                 viewModel.save(folderName, form.toMeta()) { message = it }
             }) {
-                Text("저장소에 저장" + if (pages.isNotEmpty()) " (${pages.size}쪽)" else "")
+                val pageCount = pages.sumOf { if (it.isPdf) it.pdfPages else 1 }
+                Text("저장소에 저장" + if (pages.isNotEmpty()) " (${pageCount}쪽)" else "")
             }
         }
         (state.saving ?: message)?.let { item { Text(it, color = MaterialTheme.colorScheme.primary) } }
