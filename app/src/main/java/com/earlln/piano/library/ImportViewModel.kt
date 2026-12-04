@@ -60,9 +60,16 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
     /** Called when the title should be read again: first page added or changed. */
     var onFirstPageChanged: (() -> Unit)? = null
 
+    /** One add at a time, so pages land in the order they were picked or shot. */
+    private val addLock = kotlinx.coroutines.sync.Mutex()
+
     fun add(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        viewModelScope.launch {
+        viewModelScope.launch { addLock.lock(); try { addInOrder(uris) } finally { addLock.unlock() } }
+    }
+
+    private suspend fun addInOrder(uris: List<Uri>) {
+        run {
             val context = getApplication<Application>()
             uris.forEachIndexed { index, uri ->
                 _state.update { it.copy(processing = "처리 중… (${index + 1}/${uris.size})") }

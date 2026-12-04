@@ -92,8 +92,32 @@ fun ImportScreen(
     val browse = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         viewModel.add(uris)
     }
+    // Continuous shooting: after each photo the camera opens again for the next page, until
+    // the camera is closed with back. Photos are processed in the order they were taken.
+    var shots by remember { mutableStateOf(0) }
+    var shooting by remember { mutableStateOf(false) }
+    // The next shot to start; set from the camera's own result, started just below it.
+    var nextShot by remember { mutableStateOf<Uri?>(null) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        if (ok) captureUri?.let { viewModel.add(listOf(it)) }
+        val taken = captureUri
+        if (ok && taken != null) {
+            viewModel.add(listOf(taken))
+            shots += 1
+            if (shooting) {
+                val next = ImageIo.createCaptureUri(context)
+                captureUri = next
+                nextShot = next
+            }
+        } else {
+            shooting = false
+            if (shots > 0) message = "사진 ${shots}장을 찍었습니다. 아래에서 순서와 자르기를 확인하세요."
+        }
+    }
+
+    LaunchedEffect(nextShot) {
+        val uri = nextShot ?: return@LaunchedEffect
+        nextShot = null
+        runCatching { camera.launch(uri) }.onFailure { shooting = false }
     }
 
     fun readTitle() {
@@ -207,16 +231,26 @@ fun ImportScreen(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = !busy, onClick = {
+                OutlinedButton(enabled = state.saving == null, onClick = {
                     val uri = ImageIo.createCaptureUri(context)
                     captureUri = uri
+                    shots = 0
+                    shooting = true
+                    message = null
                     camera.launch(uri)
                 }) {
                     Icon(Icons.Filled.PhotoCamera, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("카메라로 찍기")
+                    Text("카메라로 연속 찍기")
                 }
             }
+        }
+        item {
+            Text(
+                "한 장 찍을 때마다 카메라가 다시 열립니다. 다 찍었으면 카메라에서 뒤로 가기를 누르세요.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         state.processing?.let { item { Text(it, color = MaterialTheme.colorScheme.primary) } }
 
