@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -72,7 +74,12 @@ fun CropEditorDialog(
     var enhance by remember { mutableStateOf(page.enhance) }
     var busy by remember { mutableStateOf(false) }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    // decorFitsSystemWindows = false hands the dialog the system bar sizes, so the paddings
+    // below keep everything clear of the navigation bar (it used to cover the buttons).
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -80,6 +87,21 @@ fun CropEditorDialog(
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
+            // Cancel and done at the top, where no system bar can cover them.
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onDismiss) { Text("취소", color = Color.White) }
+                Text(
+                    "모서리를 끌어 자를 부분을 맞추세요",
+                    color = Color(0xFFBBBBBB),
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.weight(1f),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                Button(enabled = !busy, onClick = { onDone(quad, enhance, if (rotated) source else null) }) { Text("완료") }
+            }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                 val density = LocalDensity.current
                 val boxW = with(density) { maxWidth.toPx() }
@@ -190,13 +212,7 @@ fun CropEditorDialog(
                     label = { Text("스캔 보정", color = Color.White) },
                 )
             }
-            Row(
-                Modifier.fillMaxWidth().padding(12.dp),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(onClick = onDismiss) { Text("취소", color = Color.White) }
-                Button(enabled = !busy, onClick = { onDone(quad, enhance, if (rotated) source else null) }) { Text("완료") }
-            }
+            Spacer(Modifier.height(12.dp))
         }
     }
 }
