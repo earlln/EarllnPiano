@@ -85,7 +85,7 @@ import java.util.Date
 import java.util.Locale
 
 /** The library: every score in the repository, searchable by title, key and chord. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen(
     contentPadding: PaddingValues,
