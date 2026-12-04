@@ -185,7 +185,21 @@ class SheetConverterViewModel(application: Application) : AndroidViewModel(appli
     private val _state = MutableStateFlow(SheetConverterState())
     val state: StateFlow<SheetConverterState> = _state.asStateFlow()
 
-    fun loadImage(uri: Uri) {
+    /** The library page last opened here, so coming back to the screen does not re-read it. */
+    private var openedFile: String? = null
+
+    /**
+     * Opens a page handed over from the library. [keyText] is the score's key from its
+     * meta.json; when it reads as a key it is used as the source key instead of a guess.
+     */
+    fun loadLibraryPage(path: String, keyText: String?) {
+        if (path == openedFile) return
+        openedFile = path
+        loadImage(Uri.fromFile(java.io.File(path)), com.earlln.piano.library.Score.keyOf(keyText.orEmpty()))
+    }
+
+    fun loadImage(uri: Uri, presetKey: Key? = null) {
+        if (uri.scheme != "file") openedFile = null
         viewModelScope.launch {
             _state.update {
                 it.copy(
@@ -243,8 +257,8 @@ class SheetConverterViewModel(application: Application) : AndroidViewModel(appli
                     sourceBitmap = bitmap,
                     entries = entries,
                     missed = scan.missed,
-                    sourceKey = detectedKey ?: current.sourceKey,
-                    keyWasDetected = detectedKey != null,
+                    sourceKey = presetKey ?: detectedKey ?: current.sourceKey,
+                    keyWasDetected = presetKey == null && detectedKey != null,
                     markingColor = marking,
                     message = if (entries.isEmpty()) {
                         "코드를 찾지 못했습니다. 코드 심볼이 또렷하게 보이는 사진으로 다시 시도해 보세요."

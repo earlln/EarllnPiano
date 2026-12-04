@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Menu
@@ -29,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -37,6 +40,10 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.earlln.piano.BuildConfig
 import com.earlln.piano.music.Note
+import com.earlln.piano.ui.library.ImportScreen
+import com.earlln.piano.ui.library.LibraryScreen
+import com.earlln.piano.ui.library.RepoSettingsScreen
+import com.earlln.piano.ui.library.ScoreViewerScreen
 import com.earlln.piano.ui.screens.AboutScreen
 import com.earlln.piano.ui.screens.ChordDetailScreen
 import com.earlln.piano.ui.screens.ChordListScreen
@@ -54,102 +61,114 @@ fun PianoCodeApp() {
     val scope = rememberCoroutineScope()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    val baseRoute = currentRoute?.substringBefore('?')
 
-    val destination = Destination.entries.firstOrNull { it.route == currentRoute }
+    val destination = Destination.entries.firstOrNull { it.route == baseRoute }
     val isDetail = currentRoute?.startsWith("chord/") == true
+    val isViewer = currentRoute?.startsWith("score/") == true
+
+    fun go(item: Destination) {
+        if (item.route == baseRoute) return
+        navController.navigate(item.route) {
+            popUpTo(Destination.HOME.route) { inclusive = false }
+            launchSingleTop = true
+        }
+    }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
+        gesturesEnabled = !isViewer,
         drawerContent = {
             ModalDrawerSheet {
-                Spacer(Modifier.height(24.dp))
-                Text(
-                    "EarllnPiano",
-                    style = MaterialTheme.typography.headlineMedium,
-                    modifier = Modifier.padding(horizontal = 28.dp),
-                )
-                Text(
-                    "악보함 · 코드 변환 · 코드 사전",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 4.dp),
-                )
-                Spacer(Modifier.height(12.dp))
-                HorizontalDivider()
-                Spacer(Modifier.height(8.dp))
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Spacer(Modifier.height(24.dp))
+                    Text(
+                        "EarllnPiano",
+                        style = MaterialTheme.typography.headlineMedium,
+                        modifier = Modifier.padding(horizontal = 28.dp),
+                    )
+                    Text(
+                        "악보함 · 코드 변환 · 코드 사전",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 28.dp, vertical = 4.dp),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider()
+                    Spacer(Modifier.height(8.dp))
 
-                Destination.entries.forEach { item ->
-                    NavigationDrawerItem(
-                        icon = { Icon(item.icon, contentDescription = null) },
-                        label = {
-                            Column {
-                                Text(item.title, style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    item.subtitle,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        },
-                        selected = item.route == currentRoute,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            if (item.route != currentRoute) {
-                                navController.navigate(item.route) {
-                                    popUpTo(Destination.HOME.route) { inclusive = false }
-                                    launchSingleTop = true
+                    Destination.entries.forEach { item ->
+                        NavigationDrawerItem(
+                            icon = { Icon(item.icon, contentDescription = null) },
+                            label = {
+                                Column {
+                                    Text(item.title, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        item.subtitle,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
-                            }
-                        },
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                            },
+                            selected = item.route == baseRoute,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                go(item)
+                            },
+                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                        )
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider()
+                    Text(
+                        "버전 ${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(24.dp),
                     )
                 }
-
-                Spacer(Modifier.height(12.dp))
-                HorizontalDivider()
-                Text(
-                    "버전 ${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(24.dp),
-                )
             }
         },
     ) {
         Scaffold(
             topBar = {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(destination?.title ?: "코드 상세")
-                            Text(
-                                "EarllnPiano v${BuildConfig.VERSION_NAME} by Earlln.com",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    },
-                    navigationIcon = {
-                        if (isDetail) {
-                            IconButton(onClick = { navController.popBackStack() }) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로")
+                // The score viewer is full screen and draws its own toolbar.
+                if (!isViewer) {
+                    TopAppBar(
+                        title = {
+                            Column {
+                                Text(destination?.title ?: "코드 상세")
+                                Text(
+                                    "EarllnPiano v${BuildConfig.VERSION_NAME} by Earlln.com",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
-                        } else {
-                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                Icon(Icons.Filled.Menu, contentDescription = "메뉴 열기")
+                        },
+                        navigationIcon = {
+                            if (isDetail) {
+                                IconButton(onClick = { navController.popBackStack() }) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로")
+                                }
+                            } else {
+                                IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                    Icon(Icons.Filled.Menu, contentDescription = "메뉴 열기")
+                                }
                             }
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                )
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    )
+                }
             },
         ) { innerPadding ->
             AppNavHost(
                 navController = navController,
                 contentPadding = innerPadding,
+                onGo = ::go,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -158,8 +177,9 @@ fun PianoCodeApp() {
 
 @Composable
 private fun AppNavHost(
-    navController: androidx.navigation.NavHostController,
+    navController: NavHostController,
     contentPadding: PaddingValues,
+    onGo: (Destination) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     NavHost(
@@ -170,7 +190,43 @@ private fun AppNavHost(
         composable(Destination.HOME.route) {
             HomeScreen(
                 contentPadding = contentPadding,
-                onNavigate = { navController.navigate(it.route) { launchSingleTop = true } },
+                onNavigate = onGo,
+                onOpenScore = { navController.navigate(Routes.score(it.id)) },
+            )
+        }
+        composable(Destination.LIBRARY.route) {
+            LibraryScreen(
+                contentPadding = contentPadding,
+                onOpen = { navController.navigate(Routes.score(it.id)) },
+                onConnect = { onGo(Destination.REPO) },
+            )
+        }
+        composable(Destination.IMPORT.route) {
+            ImportScreen(
+                contentPadding = contentPadding,
+                onSaved = { id ->
+                    navController.navigate(Routes.score(id)) {
+                        popUpTo(Destination.IMPORT.route) { inclusive = true }
+                    }
+                },
+                onConnect = { onGo(Destination.REPO) },
+            )
+        }
+        composable(Destination.REPO.route) {
+            RepoSettingsScreen(contentPadding = contentPadding)
+        }
+        composable(
+            route = Routes.SCORE,
+            arguments = listOf(
+                navArgument("id") { type = NavType.StringType },
+                navArgument("page") { type = NavType.IntType; defaultValue = 0 },
+            ),
+        ) { entry ->
+            ScoreViewerScreen(
+                scoreId = entry.arguments?.getString("id").orEmpty(),
+                startPage = entry.arguments?.getInt("page") ?: 0,
+                onBack = { navController.popBackStack() },
+                onConvertPage = { file, key -> navController.navigate(Routes.converter(file, key)) },
             )
         }
         composable(Destination.CHORDS.route) {
@@ -189,8 +245,18 @@ private fun AppNavHost(
                 },
             )
         }
-        composable(Destination.CONVERTER.route) {
-            SheetConverterScreen(contentPadding = contentPadding)
+        composable(
+            route = Routes.CONVERTER,
+            arguments = listOf(
+                navArgument("file") { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument("key") { type = NavType.StringType; nullable = true; defaultValue = null },
+            ),
+        ) { entry ->
+            SheetConverterScreen(
+                contentPadding = contentPadding,
+                initialFile = entry.arguments?.getString("file"),
+                initialKey = entry.arguments?.getString("key"),
+            )
         }
         composable(Destination.SETTINGS.route) {
             SettingsScreen(contentPadding = contentPadding)

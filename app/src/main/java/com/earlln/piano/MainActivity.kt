@@ -3,6 +3,7 @@ package com.earlln.piano
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import com.earlln.piano.library.ScoreLibrary
 import com.earlln.piano.settings.KeyboardSettings
 import androidx.activity.enableEdgeToEdge
 import com.earlln.piano.ui.PianoCodeApp
@@ -13,6 +14,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         KeyboardSettings.load(this)
+        ScoreLibrary.init(this)
         setContent {
             PianoCodeTheme {
                 PianoCodeApp()

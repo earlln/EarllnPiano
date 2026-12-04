@@ -128,9 +128,15 @@ private enum class ImageSource(
 fun SheetConverterScreen(
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    initialFile: String? = null,
+    initialKey: String? = null,
     viewModel: SheetConverterViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsState()
+    // A page sent from the library viewer opens straight away, in the score's own key.
+    LaunchedEffect(initialFile) {
+        if (initialFile != null) viewModel.loadLibraryPage(initialFile, initialKey)
+    }
     val context = LocalContext.current
     var showResult by remember { mutableStateOf(true) }
     // Converting every reading is cheap, but do it once per state change, not per row.
