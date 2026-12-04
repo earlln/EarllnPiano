@@ -15,8 +15,11 @@ import java.io.File
 
 /** One page as the viewer sees it: an image file, or one page of a PDF. */
 sealed interface ViewPage {
-    data class Image(val path: String) : ViewPage
-    data class PdfPage(val path: String, val index: Int) : ViewPage
+    /** The file in the repository this page comes from. */
+    val path: String
+
+    data class Image(override val path: String) : ViewPage
+    data class PdfPage(override val path: String, val index: Int) : ViewPage
 }
 
 /**
@@ -31,7 +34,10 @@ object PageLoader {
     private val pdfLock = Mutex()
 
     /** The score's pages with each PDF unfolded. Downloads PDFs to count their pages. */
-    suspend fun expand(score: Score): List<ViewPage> = score.pages.flatMap { page ->
+    suspend fun expand(score: Score): List<ViewPage> = expandPages(score.pages)
+
+    /** [pages] with each PDF unfolded into its pages. */
+    suspend fun expandPages(pages: List<ScorePage>): List<ViewPage> = pages.flatMap { page ->
         when (page) {
             is ScorePage.Image -> listOf(ViewPage.Image(page.path))
             is ScorePage.Pdf -> {
@@ -67,6 +73,30 @@ object PageLoader {
             }
         }
     }
+
+    /**
+     * The page decoded the way the converter decodes it, so a reading made here lines up with
+     * the converter's own when the page is opened there for correcting.
+     */
+    suspend fun loadForConversion(context: android.content.Context, page: ViewPage): Pair<File, Bitmap>? {
+        val file = exportForConverter(page, context.cacheDir) ?: return null
+        val bitmap = withContext(Dispatchers.IO) {
+            com.earlln.piano.util.ImageIo.loadBitmap(context, android.net.Uri.fromFile(file))
+        } ?: return null
+        return file to bitmap
+    }
+
+    /** A stable name for a page's current version: its blob and, for a PDF, which page. */
+    fun identity(page: ViewPage): String? {
+        val sha = ScoreLibrary.shaOf(page.path) ?: return null
+        return when (page) {
+            is ViewPage.Image -> sha
+            is ViewPage.PdfPage -> "$sha-${page.index}"
+        }
+    }
+
+    /** Decodes an image file to about [targetWidth] wide. */
+    suspend fun decodeFile(file: File, targetWidth: Int): Bitmap? = withContext(Dispatchers.IO) { decodeImage(file, targetWidth) }
 
     private fun pdfPageCount(file: File): Int =
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->

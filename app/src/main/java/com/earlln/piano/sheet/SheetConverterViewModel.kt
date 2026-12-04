@@ -91,6 +91,8 @@ data class SheetConverterState(
     /** What the chord picker will write to, and null when it is not open. */
     val pickerTarget: PickerTarget? = null,
     val message: String? = null,
+    /** Set when this page belongs to a whole-score conversion and its fixes go back there. */
+    val batchPage: Int? = null,
 ) {
     val enabledEntries: List<SheetEntry> get() = entries.filter { it.enabled }
 
@@ -184,6 +186,53 @@ class SheetConverterViewModel(application: Application) : AndroidViewModel(appli
     private val recognizer = SheetChordRecognizer()
     private val _state = MutableStateFlow(SheetConverterState())
     val state: StateFlow<SheetConverterState> = _state.asStateFlow()
+
+    /**
+     * Opens page [index] of the whole-score conversion with the readings already made, so
+     * the corrections made here are corrections to that conversion.
+     */
+    fun loadBatchPage(index: Int) {
+        if (_state.value.batchPage == index) return
+        val batch = ConvertSession.state.value ?: return
+        val page = batch.pages.getOrNull(index) ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(stage = ConverterStage.ANALYZING, batchPage = index) }
+            val context = getApplication<Application>()
+            val bitmap = withContext(Dispatchers.IO) { ImageIo.loadBitmap(context, Uri.fromFile(page.sourceFile)) }
+            if (bitmap == null) {
+                _state.update { it.copy(stage = ConverterStage.EMPTY, message = "페이지를 열 수 없습니다.") }
+                return@launch
+            }
+            val marking = withContext(Dispatchers.Default) {
+                SheetRenderer.pickMarkingColor(bitmap, page.entries.map { it.bounds })
+            }
+            _state.value = SheetConverterState(
+                stage = ConverterStage.READY,
+                sourceBitmap = bitmap,
+                entries = page.entries,
+                missed = page.missed,
+                sourceKey = batch.resolvedSource,
+                targetKey = batch.targetKey,
+                markingColor = marking,
+                batchPage = index,
+            )
+            renderResult()
+        }
+    }
+
+    /** Sends this page's corrected readings back to the whole-score conversion. */
+    fun applyToBatch(onDone: () -> Unit) {
+        val current = _state.value
+        val index = current.batchPage ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(stage = ConverterStage.RENDERING) }
+            ConvertSession.applyCorrection(
+                getApplication<Application>(), index, current.entries, current.sourceKey, current.targetKey,
+            )
+            _state.update { it.copy(stage = ConverterStage.READY) }
+            onDone()
+        }
+    }
 
     /** The library page last opened here, so coming back to the screen does not re-read it. */
     private var openedFile: String? = null

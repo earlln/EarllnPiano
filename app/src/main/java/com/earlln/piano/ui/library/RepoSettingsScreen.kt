@@ -85,7 +85,8 @@ fun RepoSettingsScreen(contentPadding: PaddingValues, modifier: Modifier = Modif
                     value = repo,
                     onValueChange = { repo = it },
                     label = { Text("저장소 (소유자/이름)") },
-                    placeholder = { Text("earlln/earllnSheetMusic") },
+                    placeholder = { Text("예: kim/my-sheets") },
+                    supportingText = { Text("GitHub 주소 github.com/ 뒤의 두 단어. 주소를 통째로 붙여 넣어도 됩니다.") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -131,6 +132,13 @@ fun RepoSettingsScreen(contentPadding: PaddingValues, modifier: Modifier = Modif
                     if (state.connected) {
                         OutlinedButton(enabled = !busy, onClick = { confirmDisconnect = true }) { Text("연결 해제") }
                     }
+                }
+                if (!busy && (repo.isBlank() || token.isBlank())) {
+                    Text(
+                        "저장소와 토큰을 모두 입력하면 연결 버튼이 켜집니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 message?.let {
                     Text(

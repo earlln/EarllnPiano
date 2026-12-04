@@ -43,6 +43,7 @@ import com.earlln.piano.music.Note
 import com.earlln.piano.ui.library.ImportScreen
 import com.earlln.piano.ui.library.LibraryScreen
 import com.earlln.piano.ui.library.RepoSettingsScreen
+import com.earlln.piano.ui.library.ScoreConvertScreen
 import com.earlln.piano.ui.library.ScoreViewerScreen
 import com.earlln.piano.ui.screens.AboutScreen
 import com.earlln.piano.ui.screens.ChordDetailScreen
@@ -64,7 +65,9 @@ fun PianoCodeApp() {
     val baseRoute = currentRoute?.substringBefore('?')
 
     val destination = Destination.entries.firstOrNull { it.route == baseRoute }
-    val isDetail = currentRoute?.startsWith("chord/") == true
+    val isConvertScore = currentRoute?.startsWith("convert/") == true
+    val isBatchPage = baseRoute == "converter" && backStackEntry?.arguments?.getInt("batch", -1)?.let { it >= 0 } == true
+    val isDetail = currentRoute?.startsWith("chord/") == true || isConvertScore || isBatchPage
     val isViewer = currentRoute?.startsWith("score/") == true
 
     fun go(item: Destination) {
@@ -138,7 +141,13 @@ fun PianoCodeApp() {
                     TopAppBar(
                         title = {
                             Column {
-                                Text(destination?.title ?: "코드 상세")
+                                Text(
+                                    when {
+                                        isConvertScore -> "악보 전체 코드 변환"
+                                        isBatchPage -> "페이지 고치기"
+                                        else -> destination?.title ?: "코드 상세"
+                                    },
+                                )
                                 Text(
                                     "EarllnPiano v${BuildConfig.VERSION_NAME} by Earlln.com",
                                     style = MaterialTheme.typography.labelMedium,
@@ -227,6 +236,23 @@ private fun AppNavHost(
                 startPage = entry.arguments?.getInt("page") ?: 0,
                 onBack = { navController.popBackStack() },
                 onConvertPage = { file, key -> navController.navigate(Routes.converter(file, key)) },
+                onConvertScore = { navController.navigate(Routes.convertScore(entry.arguments?.getString("id").orEmpty())) },
+            )
+        }
+        composable(
+            route = Routes.CONVERT_SCORE,
+            arguments = listOf(navArgument("id") { type = NavType.StringType }),
+        ) { entry ->
+            ScoreConvertScreen(
+                scoreId = entry.arguments?.getString("id").orEmpty(),
+                contentPadding = contentPadding,
+                onEditPage = { navController.navigate(Routes.converterBatchPage(it)) },
+                onSavedInPlace = { navController.popBackStack() },
+                onSavedNew = { id ->
+                    navController.navigate(Routes.score(id)) {
+                        popUpTo(Routes.CONVERT_SCORE) { inclusive = true }
+                    }
+                },
             )
         }
         composable(Destination.CHORDS.route) {
@@ -250,12 +276,15 @@ private fun AppNavHost(
             arguments = listOf(
                 navArgument("file") { type = NavType.StringType; nullable = true; defaultValue = null },
                 navArgument("key") { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument("batch") { type = NavType.IntType; defaultValue = -1 },
             ),
         ) { entry ->
             SheetConverterScreen(
                 contentPadding = contentPadding,
                 initialFile = entry.arguments?.getString("file"),
                 initialKey = entry.arguments?.getString("key"),
+                batchPage = entry.arguments?.getInt("batch")?.takeIf { it >= 0 },
+                onBatchApplied = { navController.popBackStack() },
             )
         }
         composable(Destination.SETTINGS.route) {

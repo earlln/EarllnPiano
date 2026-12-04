@@ -88,7 +88,11 @@ object ScoreLibrary {
      */
     suspend fun connect(config: RepoConfig): ConnectResult = withContext(Dispatchers.IO) {
         val cleaned = config.copy(
-            repo = config.repo.trim().removePrefix("https://github.com/").trim('/'),
+            // A pasted address works too: https://github.com/kim/my-sheets(.git)
+            repo = config.repo.trim()
+                .removePrefix("https://").removePrefix("http://").removePrefix("www.")
+                .removePrefix("github.com/").removeSuffix(".git").trim('/')
+                .split('/').take(2).joinToString("/"),
             token = config.token.trim(),
             branch = config.branch.trim(),
         )
@@ -133,6 +137,7 @@ object ScoreLibrary {
     }
 
     private fun clearCache() {
+        File(appContext.filesDir, "live").deleteRecursively()
         commit = null
         branch = null
         entries = emptyMap()
@@ -295,10 +300,98 @@ object ScoreLibrary {
         }
     }
 
-    private fun writeFiles(folder: String, files: List<NewFile>, message: String, onProgress: (Int, Int) -> Unit) {
+    /**
+     * Replaces a score's pages with converted ones, in one commit.
+     *
+     * The first time, the current pages and meta.json move into `original/` — by pointing
+     * new paths at the same git blobs, so nothing is uploaded twice. Later conversions start
+     * from those originals and leave them as they are, so a page is never painted over twice.
+     */
+    suspend fun replaceWithConverted(folder: String, pages: List<NewFile>, meta: ScoreMeta, onProgress: (Int, Int) -> Unit) =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                pullLocked()
+                if (!hasFolder(folder)) {
+                    throw SyncException(SyncException.Kind.MISSING, "저장소에 없는 악보입니다. (다른 기기에서 삭제되었을 수 있음)")
+                }
+                val top = topLevel(folder)
+                val hasOriginal = entries.keys.any { it.startsWith(originalPrefix(folder)) }
+                val items = mutableListOf<JSONObject>()
+                if (!hasOriginal) {
+                    for (path in top) {
+                        val name = path.substringAfterLast('/')
+                        if (!LibraryIndex.isPage(path) && name != "meta.json") continue
+                        items += blobItem(originalPrefix(folder) + name, entries.getValue(path).sha)
+                    }
+                }
+                // Old page files go; the converted ones are written as 01.jpg, 02.jpg…
+                val newNames = pages.map { "scores/$folder/${it.name}" }.toSet()
+                for (path in top) {
+                    if (LibraryIndex.isPage(path) && path !in newNames) items += deleteItem(path)
+                }
+                writeFiles(
+                    folder,
+                    pages + NewFile("meta.json", metaJson(meta)),
+                    "악보 코드 변환: $folder (${meta.key})",
+                    onProgress,
+                    extra = items,
+                )
+            }
+        }
+
+    /** Puts a converted score back as it was before its first conversion. */
+    suspend fun restoreOriginal(folder: String) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            pullLocked()
+            val kept = entries.keys.filter { it.startsWith(originalPrefix(folder)) }
+            if (kept.isEmpty()) throw SyncException(SyncException.Kind.MISSING, "보관된 원본이 없습니다.")
+            val items = mutableListOf<JSONObject>()
+            val restored = kept.map { "scores/$folder/" + it.removePrefix(originalPrefix(folder)) }.toSet()
+            for (path in topLevel(folder)) {
+                if (path !in restored && (LibraryIndex.isPage(path) || path.endsWith("/meta.json"))) items += deleteItem(path)
+            }
+            for (path in kept) {
+                items += blobItem("scores/$folder/" + path.removePrefix(originalPrefix(folder)), entries.getValue(path).sha)
+                items += deleteItem(path)
+            }
+            commitTree(GitHubApi(requireConfig()), items, "악보 원본으로 되돌리기: $folder")
+            pullLocked()
+        }
+    }
+
+    /** What meta.json said before the score was first converted, or null if never converted. */
+    suspend fun originalMeta(folder: String): ScoreMeta? {
+        val path = originalPrefix(folder) + "meta.json"
+        if (path !in entries) return null
+        return withContext(Dispatchers.IO) {
+            runCatching { parseMeta(JSONObject(file(path).readText())) }.getOrNull()
+        }
+    }
+
+    /** The git blob of [path] as of the last sync; changes whenever the file does. */
+    fun shaOf(path: String): String? = entries[path]?.sha
+
+    private fun originalPrefix(folder: String) = "scores/$folder/${LibraryIndex.ORIGINAL_DIR}/"
+
+    private fun topLevel(folder: String): List<String> =
+        entries.keys.filter { it.startsWith("scores/$folder/") && it.count { c -> c == '/' } == 2 }
+
+    private fun blobItem(path: String, sha: String) =
+        JSONObject().put("path", path).put("mode", "100644").put("type", "blob").put("sha", sha)
+
+    private fun deleteItem(path: String) =
+        JSONObject().put("path", path).put("mode", "100644").put("type", "blob").put("sha", JSONObject.NULL)
+
+    private fun writeFiles(
+        folder: String,
+        files: List<NewFile>,
+        message: String,
+        onProgress: (Int, Int) -> Unit,
+        extra: List<JSONObject> = emptyList(),
+    ) {
         val config = requireConfig()
         val api = GitHubApi(config)
-        val items = mutableListOf<JSONObject>()
+        val items = extra.toMutableList()
         val written = mutableListOf<Pair<String, NewFile>>()
         files.forEachIndexed { index, file ->
             onProgress(index + 1, files.size)
@@ -435,6 +528,11 @@ object ScoreLibrary {
         val normalized = Math.floorMod(shift, 12)
         prefs.edit().apply { if (normalized == 0) remove("tp:$id") else putInt("tp:$id", normalized) }.apply()
     }
+
+    /** Whether the viewer redraws the page's chords in the transposed key. */
+    var liveTranspose: Boolean
+        get() = prefs.getBoolean("liveTranspose", true)
+        set(value) = prefs.edit().putBoolean("liveTranspose", value).apply()
 
     // --- persistence ------------------------------------------------------------
 

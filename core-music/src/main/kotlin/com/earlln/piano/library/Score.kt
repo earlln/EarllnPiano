@@ -35,7 +35,15 @@ data class Score(
     val id: String,
     val meta: ScoreMeta,
     val pages: List<ScorePage>,
+    /**
+     * The pages as they were before a chord conversion replaced them, kept in the folder's
+     * `original/` subfolder. Empty when the score was never converted in place. Earlln
+     * Sheet Music lists only a folder's own files, so it ignores these.
+     */
+    val originals: List<ScorePage> = emptyList(),
 ) {
+    val hasOriginal: Boolean get() = originals.isNotEmpty()
+
     /** The title to show: meta.json's, or the folder name when it has none. */
     val title: String get() = meta.title.ifBlank { id }
 
