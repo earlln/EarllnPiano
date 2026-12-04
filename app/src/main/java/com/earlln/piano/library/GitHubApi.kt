@@ -26,22 +26,37 @@ data class RepoConfig(val repo: String, val token: String, val branch: String = 
  */
 class GitHubApi(private val config: RepoConfig) {
 
-    fun json(path: String, method: String = "GET", body: JSONObject? = null): JSONObject =
-        JSONObject(String(call(path, method, body, raw = false), Charsets.UTF_8))
+    fun json(path: String, method: String = "GET", body: JSONObject? = null): JSONObject {
+        val text = String(call(path, method, body, raw = false), Charsets.UTF_8)
+        return try {
+            JSONObject(text)
+        } catch (error: org.json.JSONException) {
+            throw SyncException(SyncException.Kind.HTTP, "GitHub 응답을 읽지 못했습니다. 잠시 후 다시 시도하세요.")
+        }
+    }
 
     /** A blob's bytes, straight from the git object store. */
     fun blob(sha: String): ByteArray = call("/repos/${config.repo}/git/blobs/$sha", "GET", null, raw = true)
 
     private fun call(path: String, method: String, body: JSONObject?, raw: Boolean): ByteArray {
         val requestBody = body?.toString()?.toRequestBody(JSON)
-        val request = Request.Builder()
-            .url(BASE + path)
-            .method(method, requestBody)
-            .header("Authorization", "Bearer ${config.token}")
-            .header("Accept", if (raw) "application/vnd.github.raw+json" else "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("Cache-Control", "no-store")
-            .build()
+        // A token or repository name holding a character a request cannot carry (a line
+        // break, a non-ASCII letter) makes OkHttp throw here; it used to close the app.
+        val request = try {
+            Request.Builder()
+                .url(BASE + path)
+                .method(method, requestBody)
+                .header("Authorization", "Bearer ${config.token}")
+                .header("Accept", if (raw) "application/vnd.github.raw+json" else "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("Cache-Control", "no-store")
+                .build()
+        } catch (error: IllegalArgumentException) {
+            throw SyncException(
+                SyncException.Kind.CONFIG,
+                "토큰이나 저장소 이름에 쓸 수 없는 글자가 있습니다. 다시 복사해서 붙여 넣어 주세요.",
+            )
+        }
         val response = try {
             client.newCall(request).execute()
         } catch (error: IOException) {

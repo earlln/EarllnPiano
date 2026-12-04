@@ -17,6 +17,12 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import com.earlln.piano.util.CrashLog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -88,6 +94,36 @@ fun PianoCodeApp() {
     }
 
     var settingsOpen by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    var crash by remember { mutableStateOf(CrashLog.last(context)) }
+
+    // The app stopped last time: show what happened, so it can be copied and sent on.
+    crash?.let { report ->
+        val clipboard = LocalClipboardManager.current
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("지난번에 앱이 비정상 종료되었습니다") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "아래 오류 내용을 복사해서 알려주시면 원인을 찾을 수 있습니다.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(report, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { clipboard.setText(AnnotatedString(report)) }) { Text("복사") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    CrashLog.clear(context)
+                    crash = null
+                }) { Text("닫기") }
+            },
+        )
+    }
 
     // Everything is reached from the home buttons and left with ←, as in Earlln Sheet Music;
     // settings sit behind ⚙ at the top right of the home screen.
