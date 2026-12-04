@@ -1,0 +1,119 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to publish, e.g. v1.0.0. Leave blank to use v<VERSION_NAME> from version.properties. The tag is created at the commit this run checks out if it does not exist yet."
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build APK and publish release
+    runs-on: ubuntu-latest
+    # Lifted to the job so the steps below can branch on whether signing is configured;
+    # the secrets context itself is not readable from a step-level `if`.
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+    steps:
+      # No explicit ref: a tag push checks out the tag, a manual run checks out
+      # whichever branch it was started from.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Read version
+        id: version
+        run: |
+          VERSION_NAME=$(grep '^VERSION_NAME=' version.properties | cut -d= -f2)
+          VERSION_CODE=$(grep '^VERSION_CODE=' version.properties | cut -d= -f2)
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="${{ github.event.inputs.tag }}"
+            [ -n "$TAG" ] || TAG="v$VERSION_NAME"
+          fi
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Releasing $TAG (versionName=$VERSION_NAME, versionCode=$VERSION_CODE)"
+
+      - name: Check the tag matches version.properties
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          EXPECTED="v${{ steps.version.outputs.name }}"
+          if [ "$TAG" != "$EXPECTED" ]; then
+            echo "::error::Tag $TAG does not match version.properties ($EXPECTED). Bump version.properties before releasing."
+            exit 1
+          fi
+
+      - name: Decode signing keystore
+        if: env.KEYSTORE_BASE64 != ''
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/earllnpiano.jks"
+          echo "PIANO_KEYSTORE_FILE=$RUNNER_TEMP/earllnpiano.jks" >> "$GITHUB_ENV"
+
+      - name: Run unit tests
+        run: ./gradlew :core-music:test --stacktrace
+
+      - name: Build release APK
+        env:
+          PIANO_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          PIANO_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          PIANO_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Collect the APK
+        id: apk
+        run: |
+          mkdir -p dist
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "::error::No APK was produced."
+            exit 1
+          fi
+          TARGET="dist/EarllnPiano-${{ steps.version.outputs.name }}.apk"
+          cp "$APK" "$TARGET"
+          echo "path=$TARGET" >> "$GITHUB_OUTPUT"
+          ls -l dist
+
+      - name: Extract the release notes for this version
+        id: notes
+        run: |
+          VERSION="${{ steps.version.outputs.name }}"
+          # Pull the section for this version out of CHANGELOG.md; fall back to a stub.
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" { capture = 1; next }
+            capture && /^## \[/ { exit }
+            capture { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "EarllnPiano $VERSION" > release-notes.md
+          fi
+          cat release-notes.md
+
+      - name: Publish the GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          # Creates the tag at this commit when it does not exist yet, so a release
+          # can be cut from a manual run as well as from a tag push.
+          target_commitish: ${{ github.sha }}
+          name: EarllnPiano ${{ steps.version.outputs.name }}
+          body_path: release-notes.md
+          files: ${{ steps.apk.outputs.path }}
+          fail_on_unmatched_files: true
