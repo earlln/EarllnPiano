@@ -98,12 +98,12 @@ object PageLoader {
     /** Decodes an image file to about [targetWidth] wide. */
     suspend fun decodeFile(file: File, targetWidth: Int): Bitmap? = withContext(Dispatchers.IO) { decodeImage(file, targetWidth) }
 
-    private fun pdfPageCount(file: File): Int =
+    fun pdfPageCount(file: File): Int =
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
             PdfRenderer(fd).use { it.pageCount }
         }
 
-    private fun renderPdf(file: File, index: Int, targetWidth: Int): Bitmap? =
+    fun renderPdf(file: File, index: Int, targetWidth: Int): Bitmap? =
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
             PdfRenderer(fd).use { renderer ->
                 if (index !in 0 until renderer.pageCount) return null

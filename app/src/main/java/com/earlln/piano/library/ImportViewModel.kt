@@ -23,12 +23,18 @@ import kotlin.math.roundToInt
 data class ImportPage(
     val id: Int,
     val name: String,
+    /** For an image, the photo; for a PDF, its first page (for the preview and title reading). */
     val source: Bitmap,
     val quad: List<Pt>,
     val photo: Boolean,
     val enhance: Boolean,
     val thumb: Bitmap,
-)
+    /** A PDF kept as it is: uploaded unchanged, never cropped. */
+    val pdf: java.io.File? = null,
+    val pdfPages: Int = 0,
+) {
+    val isPdf: Boolean get() = pdf != null
+}
 
 data class ImportState(
     val pages: List<ImportPage> = emptyList(),
@@ -60,13 +66,22 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             val context = getApplication<Application>()
             uris.forEachIndexed { index, uri ->
                 _state.update { it.copy(processing = "처리 중… (${index + 1}/${uris.size})") }
+                if (isPdf(uri)) {
+                    val page = withContext(Dispatchers.IO) { runCatching { pdfPage(uri) }.getOrNull() }
+                    if (page != null) {
+                        _state.update { it.copy(pages = it.pages + page) }
+                    } else {
+                        _state.update { it.copy(reading = "${displayName(uri)}을(를) 열지 못했습니다. 암호가 걸린 PDF인지 확인해 주세요.") }
+                    }
+                    return@forEachIndexed
+                }
                 val page = withContext(Dispatchers.Default) {
                     val source = withContext(Dispatchers.IO) { ImageIo.loadBitmap(context, uri, PageCrop.MAX_SRC) }
                         ?: return@withContext null
                     val detection = detect(source)
                     ImportPage(
                         id = nextId++,
-                        name = uri.lastPathSegment ?: "page",
+                        name = displayName(uri),
                         source = source,
                         quad = detection.quad,
                         photo = detection.photo,
@@ -79,6 +94,48 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
             _state.update { it.copy(processing = null) }
             firstPageMaybeChanged()
         }
+    }
+
+    private fun isPdf(uri: Uri): Boolean {
+        val context = getApplication<Application>()
+        val type = context.contentResolver.getType(uri)
+        return type == "application/pdf" || displayName(uri).endsWith(".pdf", ignoreCase = true)
+    }
+
+    /** The file name as the phone shows it, rather than an opaque content id. */
+    private fun displayName(uri: Uri): String {
+        val context = getApplication<Application>()
+        val name = runCatching {
+            context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull()
+        return name ?: uri.lastPathSegment ?: "page"
+    }
+
+    /** A PDF copied in whole, with its first page drawn for the preview. */
+    private fun pdfPage(uri: Uri): ImportPage? {
+        val context = getApplication<Application>()
+        val id = nextId++
+        val dir = java.io.File(context.cacheDir, "import").apply { mkdirs() }
+        val file = java.io.File(dir, "$id.pdf")
+        context.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
+            ?: return null
+        val count = PageLoader.pdfPageCount(file)
+        if (count <= 0) return null
+        val first = PageLoader.renderPdf(file, 0, 1600) ?: return null
+        val thumbWidth = 360
+        val thumb = Bitmap.createScaledBitmap(first, thumbWidth, (first.height * thumbWidth / first.width.toFloat()).roundToInt().coerceAtLeast(1), true)
+        return ImportPage(
+            id = id,
+            name = displayName(uri),
+            source = first,
+            quad = PageCrop.fullQuad(first.width, first.height),
+            photo = false,
+            enhance = false,
+            thumb = thumb,
+            pdf = file,
+            pdfPages = count,
+        )
     }
 
     fun move(index: Int, delta: Int) = _state.update { state ->
@@ -124,9 +181,21 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setReading(text: String?) = _state.update { it.copy(reading = text) }
 
-    /** The first [count] pages, cropped, for reading text off. */
+    /** The first [count] pages, cropped, for reading text off. A PDF counts all its pages. */
     suspend fun rendered(count: Int): List<Bitmap> = withContext(Dispatchers.Default) {
-        _state.value.pages.take(count).map { render(it.source, it.quad, it.enhance) }
+        val out = mutableListOf<Bitmap>()
+        for (page in _state.value.pages) {
+            if (out.size >= count) break
+            val pdf = page.pdf
+            if (pdf != null) {
+                for (index in 0 until minOf(page.pdfPages, count - out.size)) {
+                    PageLoader.renderPdf(pdf, index, 2000)?.let { out += it }
+                }
+            } else {
+                out += render(page.source, page.quad, page.enhance)
+            }
+        }
+        out
     }
 
     /** Uploads the pages and [meta] as a new score in [folder]. */
@@ -138,6 +207,12 @@ class ImportViewModel(application: Application) : AndroidViewModel(application) 
                 val files = mutableListOf<ScoreLibrary.NewFile>()
                 pages.forEachIndexed { index, page ->
                     _state.update { it.copy(saving = "이미지 만드는 중… (${index + 1}/${pages.size})") }
+                    // A PDF goes up as it is; the number in its name keeps it in place among the pages.
+                    val pdf = page.pdf
+                    if (pdf != null) {
+                        files += ScoreLibrary.NewFile("%02d.pdf".format(index + 1), withContext(Dispatchers.IO) { pdf.readBytes() })
+                        return@forEachIndexed
+                    }
                     val bytes = withContext(Dispatchers.Default) {
                         val out = render(page.source, page.quad, page.enhance)
                         val stream = ByteArrayOutputStream()
