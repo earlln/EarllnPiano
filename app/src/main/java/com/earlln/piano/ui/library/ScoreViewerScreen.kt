@@ -85,6 +85,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -475,6 +476,13 @@ private fun ZoomablePage(
         }
 
         fun setZoom(s: Float, o: Offset) {
+            // A bad number here would move the page off screen for good; start over instead.
+            if (s.isNaN() || o.x.isNaN() || o.y.isNaN()) {
+                scale = 1f
+                offset = Offset.Zero
+                onZoomChanged(false)
+                return
+            }
             scale = s.coerceIn(1f, 5f)
             offset = if (scale <= 1.01f) Offset.Zero else clamp(o, scale)
             onZoomChanged(scale > 1.01f)
@@ -500,10 +508,12 @@ private fun ZoomablePage(
                     do {
                         val event = awaitPointerEvent()
                         val pressed = event.changes.count { it.pressed }
-                        if (pressed >= 2 || scale > 1.01f) {
+                        // The event that lifts the last finger has no fingers down: its
+                        // centroid is unspecified (NaN), and using it threw the page away.
+                        val centroid = event.calculateCentroid()
+                        if (pressed > 0 && centroid.isSpecified && (pressed >= 2 || scale > 1.01f)) {
                             val zoom = event.calculateZoom()
                             val pan = event.calculatePan()
-                            val centroid = event.calculateCentroid()
                             val newScale = (scale * zoom).coerceIn(1f, 5f)
                             val center = Offset(widthPx / 2f, heightPx / 2f)
                             val focal = centroid - center

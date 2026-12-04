@@ -50,7 +50,8 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
+            // Which commit a test build came from, so two test installs can be told apart.
+            versionNameSuffix = "-debug+" + (System.getenv("GITHUB_SHA")?.take(7) ?: "local")
         }
         release {
             isMinifyEnabled = true
