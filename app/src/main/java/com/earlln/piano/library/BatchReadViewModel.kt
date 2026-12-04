@@ -19,6 +19,15 @@ enum class BatchMode(val route: String, val title: String) {
 /** The scores picked in the list for a batch reading, handed from the list to the batch screen. */
 object BatchRequest {
     var ids: List<String> = emptyList()
+
+    /** Set by the batch screen's "직접 골라서" so the list opens ready to tick scores. */
+    var openPicking: Boolean = false
+
+    /** Scores missing a title or artist: what '제목 읽기' can fill. */
+    fun needTitle(scores: List<Score>): List<Score> = scores.filter { it.meta.title.isBlank() || it.meta.artist.isBlank() }
+
+    /** Scores missing chords or a key: what '코드·키 읽기' can fill. */
+    fun needChords(scores: List<Score>): List<Score> = scores.filter { it.meta.chords.isEmpty() || it.meta.key.isBlank() }
 }
 
 /**

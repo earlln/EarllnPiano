@@ -2,6 +2,7 @@ package com.earlln.piano.ui
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Home
@@ -25,6 +26,7 @@ enum class Destination(
     HOME("home", "홈", "최근 본 악보와 바로가기", Icons.Filled.Home),
     LIBRARY("library", "악보함", "내 악보 검색 · 보기 · 조옮김", Icons.Filled.QueueMusic),
     IMPORT("import", "악보 가져오기", "캡처·사진을 잘라 악보함에 추가", Icons.Filled.AddPhotoAlternate),
+    BATCH("batch", "곡 정보 일괄 읽기", "빈 제목·코드·키를 한 번에 채우기", Icons.Filled.AutoFixHigh),
     CONVERTER("converter", "악보 코드 변환", "악보 사진의 코드를 원하는 스케일로", Icons.Filled.PhotoFilter),
     CHORDS("chords", "코드 목록", "기본 코드와 모든 변화 코드", Icons.Filled.Piano),
     SCALES("scales", "스케일 & 다이아토닉", "조성별 구성음과 어울리는 코드", Icons.Filled.GraphicEq),

@@ -9,6 +9,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableStateListOf
 import com.earlln.piano.library.BatchMode
+import com.earlln.piano.library.BatchRequest
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -96,8 +97,9 @@ fun LibraryScreen(
 ) {
     val state by ScoreLibrary.state.collectAsState()
     // Picking scores for a batch reading.
-    var selecting by rememberSaveable { mutableStateOf(false) }
+    var selecting by rememberSaveable { mutableStateOf(BatchRequest.openPicking) }
     val selected = remember { mutableStateListOf<String>() }
+    LaunchedEffect(Unit) { BatchRequest.openPicking = false }
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
     var keyFilter by rememberSaveable { mutableStateOf("") }
@@ -189,14 +191,14 @@ fun LibraryScreen(
                     AssistChip(
                         onClick = {
                             selected.clear()
-                            selected += results.map { it.first }.filter { it.meta.title.isBlank() || it.meta.artist.isBlank() }.map { it.id }
+                            selected += BatchRequest.needTitle(results.map { it.first }).map { it.id }
                         },
                         label = { Text("제목·아티스트 빈 곡") },
                     )
                     AssistChip(
                         onClick = {
                             selected.clear()
-                            selected += results.map { it.first }.filter { it.meta.chords.isEmpty() || it.meta.key.isBlank() }.map { it.id }
+                            selected += BatchRequest.needChords(results.map { it.first }).map { it.id }
                         },
                         label = { Text("코드·키 빈 곡") },
                     )
