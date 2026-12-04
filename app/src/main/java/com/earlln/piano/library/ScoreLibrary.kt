@@ -316,6 +316,37 @@ object ScoreLibrary {
         _state.value.scores.firstOrNull { it.id == folder }
     }
 
+    /**
+     * Rewrites the meta.json of several scores in one commit — the save of a batch reading.
+     * Scores deleted meanwhile on another device are skipped. Returns how many were saved.
+     */
+    suspend fun updateMetas(metas: Map<String, ScoreMeta>, onProgress: (Int, Int) -> Unit): Int =
+        withContext(Dispatchers.IO) {
+            lock.withLock { guard {
+                pullLocked()
+                val api = GitHubApi(requireConfig())
+                val items = mutableListOf<JSONObject>()
+                val written = mutableListOf<Pair<String, ByteArray>>()
+                val wanted = metas.filterKeys { hasFolder(it) }
+                wanted.entries.forEachIndexed { index, (folder, meta) ->
+                    onProgress(index + 1, wanted.size)
+                    val bytes = metaJson(meta)
+                    val sha = api.json(
+                        "/repos/${requireConfig().repo}/git/blobs",
+                        "POST",
+                        JSONObject().put("content", base64(bytes)).put("encoding", "base64"),
+                    ).getString("sha")
+                    items += blobItem("scores/$folder/meta.json", sha)
+                    written += sha to bytes
+                }
+                if (items.isEmpty()) return@guard 0
+                commitTree(api, items, "악보 정보 일괄 수정: ${items.size}곡")
+                for ((sha, bytes) in written) File(filesDir, "$sha.json").writeBytes(bytes)
+                pullLocked()
+                items.size
+            } }
+        }
+
     /** Deletes a score from the repository: gone on every device, kept in git history. */
     suspend fun deleteScore(folder: String) = withContext(Dispatchers.IO) {
         lock.withLock { guard {

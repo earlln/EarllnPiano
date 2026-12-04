@@ -3,6 +3,12 @@ package com.earlln.piano.ui.library
 import android.graphics.Bitmap
 import android.util.LruCache
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateListOf
+import com.earlln.piano.library.BatchMode
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -79,15 +85,19 @@ import java.util.Date
 import java.util.Locale
 
 /** The library: every score in the repository, searchable by title, key and chord. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen(
     contentPadding: PaddingValues,
     onOpen: (Score) -> Unit,
     onConnect: () -> Unit,
+    onBatchRead: (BatchMode, List<String>) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val state by ScoreLibrary.state.collectAsState()
+    // Picking scores for a batch reading.
+    var selecting by rememberSaveable { mutableStateOf(false) }
+    val selected = remember { mutableStateListOf<String>() }
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
     var keyFilter by rememberSaveable { mutableStateOf("") }
@@ -104,13 +114,14 @@ fun LibraryScreen(
         ScoreSearch.search(state.scores, query, filterChord)
     }
 
+    Box(modifier.fillMaxSize()) {
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
             top = contentPadding.calculateTopPadding() + 8.dp,
-            bottom = contentPadding.calculateBottomPadding() + 32.dp,
+            bottom = contentPadding.calculateBottomPadding() + if (selecting) 120.dp else 32.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -157,7 +168,11 @@ fun LibraryScreen(
                         }
                     }
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(4.dp))
+                TextButton(onClick = {
+                    selecting = !selecting
+                    if (!selecting) selected.clear()
+                }) { Text(if (selecting) "선택 끝" else "선택") }
                 if (state.syncing) {
                     CircularProgressIndicator(Modifier.size(28.dp).padding(2.dp), strokeWidth = 3.dp)
                 } else {
@@ -168,6 +183,28 @@ fun LibraryScreen(
             }
         }
         item { SyncLine(state, shown = results.size) }
+        if (selecting) {
+            item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    AssistChip(
+                        onClick = {
+                            selected.clear()
+                            selected += results.map { it.first }.filter { it.meta.title.isBlank() || it.meta.artist.isBlank() }.map { it.id }
+                        },
+                        label = { Text("제목·아티스트 빈 곡") },
+                    )
+                    AssistChip(
+                        onClick = {
+                            selected.clear()
+                            selected += results.map { it.first }.filter { it.meta.chords.isEmpty() || it.meta.key.isBlank() }.map { it.id }
+                        },
+                        label = { Text("코드·키 빈 곡") },
+                    )
+                    AssistChip(onClick = { selected.clear(); selected += results.map { it.first.id } }, label = { Text("보이는 곡 모두") })
+                    AssistChip(onClick = { selected.clear() }, label = { Text("모두 해제") })
+                }
+            }
+        }
 
         if (!state.connected) {
             item {
@@ -191,8 +228,41 @@ fun LibraryScreen(
         }
 
         items(results, key = { it.first.id }) { (score, hit) ->
-            ScoreRow(score = score, hit = hit, onClick = { onOpen(score) })
+            if (selecting) {
+                val on = score.id in selected
+                ScoreRow(score = score, hit = hit, selected = on, onClick = {
+                    if (on) selected.remove(score.id) else selected.add(score.id)
+                })
+            } else {
+                ScoreRow(score = score, hit = hit, onClick = { onOpen(score) })
+            }
         }
+    }
+
+    if (selecting) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+        ) {
+            Column(Modifier.navigationBarsPadding().padding(12.dp)) {
+                Text("${selected.size}곡 선택 · 비어 있는 칸만 채웁니다", style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = selected.isNotEmpty() && state.connected,
+                        onClick = { onBatchRead(BatchMode.TITLE, selected.toList()) },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("제목 읽기") }
+                    Button(
+                        enabled = selected.isNotEmpty() && state.connected,
+                        onClick = { onBatchRead(BatchMode.CHORDS, selected.toList()) },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("코드·키 읽기") }
+                }
+            }
+        }
+    }
     }
 }
 
@@ -220,7 +290,14 @@ private enum class ChipKind { KEY, HIT, TAG }
 /** One score in a list, as Earlln Sheet Music draws it: a bordered card, the first page small. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ScoreRow(score: Score, hit: ScoreSearch.Hit?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun ScoreRow(
+    score: Score,
+    hit: ScoreSearch.Hit?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** Non-null in a picking list: whether this score is ticked. */
+    selected: Boolean? = null,
+) {
     Surface(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
@@ -228,7 +305,10 @@ fun ScoreRow(score: Score, hit: ScoreSearch.Hit?, onClick: () -> Unit, modifier:
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shape = RoundedCornerShape(12.dp),
     ) {
-        Row(Modifier.padding(10.dp)) {
+        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (selected != null) {
+                Checkbox(checked = selected, onCheckedChange = { onClick() })
+            }
             Thumbnail(score)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
