@@ -55,6 +55,7 @@ import com.earlln.piano.BuildConfig
 import com.earlln.piano.music.Note
 import com.earlln.piano.library.BatchMode
 import com.earlln.piano.library.BatchRequest
+import com.earlln.piano.ui.library.BatchHubScreen
 import com.earlln.piano.ui.library.BatchReadScreen
 import com.earlln.piano.ui.library.ImportScreen
 import com.earlln.piano.ui.library.LibraryScreen
@@ -239,6 +240,20 @@ private fun AppNavHost(
                     BatchRequest.ids = ids
                     navController.navigate("batchread/${mode.route}")
                 },
+            )
+        }
+        composable(Destination.BATCH.route) {
+            BatchHubScreen(
+                contentPadding = contentPadding,
+                onRun = { mode, ids ->
+                    BatchRequest.ids = ids
+                    navController.navigate("batchread/${mode.route}")
+                },
+                onPick = {
+                    BatchRequest.openPicking = true
+                    navController.navigate(Destination.LIBRARY.route)
+                },
+                onConnect = { onGo(Destination.REPO) },
             )
         }
         composable(
