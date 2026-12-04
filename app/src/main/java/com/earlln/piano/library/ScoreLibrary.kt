@@ -86,16 +86,22 @@ object ScoreLibrary {
      * Checks [config] against GitHub and saves it when it works. An empty new repository is
      * started with a README so it has a branch to commit to, as the web app does.
      */
-    suspend fun connect(config: RepoConfig): ConnectResult = withContext(Dispatchers.IO) {
+    suspend fun connect(config: RepoConfig): ConnectResult = withContext(Dispatchers.IO) { guard {
         val cleaned = config.copy(
             // A pasted address works too: https://github.com/kim/my-sheets(.git)
-            repo = config.repo.trim()
+            repo = invisible(config.repo)
                 .removePrefix("https://").removePrefix("http://").removePrefix("www.")
                 .removePrefix("github.com/").removeSuffix(".git").trim('/')
                 .split('/').take(2).joinToString("/"),
-            token = config.token.trim(),
+            token = invisible(config.token),
             branch = config.branch.trim(),
         )
+        if (!Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(cleaned.repo)) {
+            throw SyncException(SyncException.Kind.CONFIG, "저장소는 \"소유자/이름\" 형식으로 넣어 주세요. (예: kim/my-sheets)")
+        }
+        if (!cleaned.token.all { it.code in 0x21..0x7E }) {
+            throw SyncException(SyncException.Kind.CONFIG, "토큰에 영문·숫자 외의 글자가 섞여 있습니다. GitHub에서 토큰을 다시 복사해 주세요.")
+        }
         val api = GitHubApi(cleaned)
         val info = api.json("/repos/${cleaned.repo}")
         val branchName = cleaned.branch.ifBlank { info.getString("default_branch") }
@@ -125,6 +131,29 @@ object ScoreLibrary {
             .apply()
         _state.update { it.copy(connected = true) }
         ConnectResult(branchName, canWrite, info.optBoolean("private"), initialized)
+    } }
+
+    /** Spaces, line breaks and invisible characters a paste can bring along, removed. */
+    private fun invisible(text: String): String =
+        text.filterNot { it.isWhitespace() || it in "\u200B\u200C\u200D\u2060\uFEFF" }
+
+    /**
+     * Runs [block], turning any failure into a [SyncException] the screens show as a message.
+     * Before, an unexpected error type (a bad reply, a file error) escaped and closed the app.
+     */
+    private inline fun <T> guard(block: () -> T): T = try {
+        block()
+    } catch (error: SyncException) {
+        throw error
+    } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+    } catch (error: java.io.IOException) {
+        throw SyncException(SyncException.Kind.NETWORK, "인터넷에 연결할 수 없거나 파일을 저장하지 못했습니다.")
+    } catch (error: Exception) {
+        throw SyncException(
+            SyncException.Kind.HTTP,
+            "처리 중 오류가 났습니다 (${error.javaClass.simpleName}${error.message?.let { ": $it" }.orEmpty()})",
+        )
     }
 
     /** Forgets the repository and every page kept on the device. */
@@ -166,7 +195,7 @@ object ScoreLibrary {
     }
 
     private suspend fun pull() = withContext(Dispatchers.IO) {
-        lock.withLock { pullLocked() }
+        lock.withLock { guard { pullLocked() } }
     }
 
     private fun pullLocked() {
@@ -212,7 +241,7 @@ object ScoreLibrary {
     /** The file at [path], downloading it the first time. */
     suspend fun file(path: String): File = withContext(Dispatchers.IO) {
         cachedFile(path)?.let { return@withContext it }
-        fetch(GitHubApi(requireConfig()), path)
+        guard { fetch(GitHubApi(requireConfig()), path) }
     }
 
     /** The file at [path] if it is already on the device. */
@@ -243,7 +272,7 @@ object ScoreLibrary {
         val api = GitHubApi(requireConfig())
         val pages = entries.keys.filter { LibraryIndex.isPage(it) }
         pages.forEachIndexed { index, path ->
-            fetch(api, path)
+            guard { fetch(api, path) }
             withContext(Dispatchers.Main) { onProgress(index + 1, pages.size) }
         }
         pages.size
@@ -265,31 +294,31 @@ object ScoreLibrary {
     /** Adds a new score. Fails when the folder already exists. */
     suspend fun addScore(folder: String, files: List<NewFile>, onProgress: (Int, Int) -> Unit): Score? =
         withContext(Dispatchers.IO) {
-            lock.withLock {
+            lock.withLock { guard {
                 pullLocked()
                 if (hasFolder(folder)) {
                     throw SyncException(SyncException.Kind.EXISTS, "\"$folder\" 폴더가 이미 있습니다. 폴더 이름을 바꿔 주세요.")
                 }
                 writeFiles(folder, files, "악보 추가: $folder", onProgress)
-            }
+            } }
             _state.value.scores.firstOrNull { it.id == folder }
         }
 
     /** Rewrites a score's meta.json. */
     suspend fun updateMeta(folder: String, meta: ScoreMeta): Score? = withContext(Dispatchers.IO) {
-        lock.withLock {
+        lock.withLock { guard {
             pullLocked()
             if (!hasFolder(folder)) {
                 throw SyncException(SyncException.Kind.MISSING, "저장소에 없는 악보입니다. (다른 기기에서 삭제되었을 수 있음)")
             }
             writeFiles(folder, listOf(NewFile("meta.json", metaJson(meta))), "악보 정보 수정: $folder", onProgress = { _, _ -> })
-        }
+        } }
         _state.value.scores.firstOrNull { it.id == folder }
     }
 
     /** Deletes a score from the repository: gone on every device, kept in git history. */
     suspend fun deleteScore(folder: String) = withContext(Dispatchers.IO) {
-        lock.withLock {
+        lock.withLock { guard {
             pullLocked()
             val items = entries.keys.filter { it.startsWith("scores/$folder/") }.map { path ->
                 JSONObject().put("path", path).put("mode", "100644").put("type", "blob").put("sha", JSONObject.NULL)
@@ -297,7 +326,7 @@ object ScoreLibrary {
             if (items.isEmpty()) throw SyncException(SyncException.Kind.MISSING, "이미 삭제된 악보입니다.")
             commitTree(GitHubApi(requireConfig()), items, "악보 삭제: $folder")
             pullLocked()
-        }
+        } }
     }
 
     /**
@@ -309,7 +338,7 @@ object ScoreLibrary {
      */
     suspend fun replaceWithConverted(folder: String, pages: List<NewFile>, meta: ScoreMeta, onProgress: (Int, Int) -> Unit) =
         withContext(Dispatchers.IO) {
-            lock.withLock {
+            lock.withLock { guard {
                 pullLocked()
                 if (!hasFolder(folder)) {
                     throw SyncException(SyncException.Kind.MISSING, "저장소에 없는 악보입니다. (다른 기기에서 삭제되었을 수 있음)")
@@ -336,12 +365,12 @@ object ScoreLibrary {
                     onProgress,
                     extra = items,
                 )
-            }
+            } }
         }
 
     /** Puts a converted score back as it was before its first conversion. */
     suspend fun restoreOriginal(folder: String) = withContext(Dispatchers.IO) {
-        lock.withLock {
+        lock.withLock { guard {
             pullLocked()
             val kept = entries.keys.filter { it.startsWith(originalPrefix(folder)) }
             if (kept.isEmpty()) throw SyncException(SyncException.Kind.MISSING, "보관된 원본이 없습니다.")
@@ -356,7 +385,7 @@ object ScoreLibrary {
             }
             commitTree(GitHubApi(requireConfig()), items, "악보 원본으로 되돌리기: $folder")
             pullLocked()
-        }
+        } }
     }
 
     /** What meta.json said before the score was first converted, or null if never converted. */

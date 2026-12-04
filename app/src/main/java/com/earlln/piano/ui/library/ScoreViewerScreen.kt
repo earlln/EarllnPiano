@@ -157,7 +157,8 @@ fun ScoreViewerScreen(
     val pages by produceState<List<ViewPage>?>(null, score.pages) {
         value = try {
             PageLoader.expand(score)
-        } catch (error: SyncException) {
+        } catch (error: Exception) {
+            // A damaged PDF or a failed download: say so rather than close the app.
             emptyList()
         }
     }
