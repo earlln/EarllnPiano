@@ -23,6 +23,7 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
@@ -65,10 +66,10 @@ fun PianoCodeApp() {
     val baseRoute = currentRoute?.substringBefore('?')
 
     val destination = Destination.entries.firstOrNull { it.route == baseRoute }
+    val isHome = baseRoute == Destination.HOME.route
+    val isViewer = currentRoute?.startsWith("score/") == true
     val isConvertScore = currentRoute?.startsWith("convert/") == true
     val isBatchPage = baseRoute == "converter" && backStackEntry?.arguments?.getInt("batch", -1)?.let { it >= 0 } == true
-    val isDetail = currentRoute?.startsWith("chord/") == true || isConvertScore || isBatchPage
-    val isViewer = currentRoute?.startsWith("score/") == true
 
     fun go(item: Destination) {
         if (item.route == baseRoute) return
@@ -78,29 +79,28 @@ fun PianoCodeApp() {
         }
     }
 
+    fun back() {
+        if (!navController.popBackStack()) go(Destination.HOME)
+    }
+
+    // Settings live behind ≡ on the home screen, as in Earlln Sheet Music; everything else
+    // is reached from the home buttons and left with ←.
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = !isViewer,
+        gesturesEnabled = isHome || drawerState.isOpen,
         drawerContent = {
             ModalDrawerSheet {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Spacer(Modifier.height(24.dp))
                     Text(
-                        "EarllnPiano",
+                        "설정",
                         style = MaterialTheme.typography.headlineMedium,
                         modifier = Modifier.padding(horizontal = 28.dp),
-                    )
-                    Text(
-                        "악보함 · 코드 변환 · 코드 사전",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 28.dp, vertical = 4.dp),
                     )
                     Spacer(Modifier.height(12.dp))
                     HorizontalDivider()
                     Spacer(Modifier.height(8.dp))
-
-                    Destination.entries.forEach { item ->
+                    Destination.entries.filter { it.isSetting }.forEach { item ->
                         NavigationDrawerItem(
                             icon = { Icon(item.icon, contentDescription = null) },
                             label = {
@@ -121,11 +121,10 @@ fun PianoCodeApp() {
                             modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
                         )
                     }
-
                     Spacer(Modifier.height(12.dp))
                     HorizontalDivider()
                     Text(
-                        "버전 ${BuildConfig.VERSION_NAME}",
+                        "EarllnPiano ${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(24.dp),
@@ -135,39 +134,41 @@ fun PianoCodeApp() {
         },
     ) {
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 // The score viewer is full screen and draws its own toolbar.
                 if (!isViewer) {
                     TopAppBar(
                         title = {
-                            Column {
+                            if (!isHome) {
                                 Text(
                                     when {
                                         isConvertScore -> "악보 전체 코드 변환"
                                         isBatchPage -> "페이지 고치기"
                                         else -> destination?.title ?: "코드 상세"
                                     },
-                                )
-                                Text(
-                                    "EarllnPiano v${BuildConfig.VERSION_NAME} by Earlln.com",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
                                 )
                             }
                         },
                         navigationIcon = {
-                            if (isDetail) {
-                                IconButton(onClick = { navController.popBackStack() }) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로")
+                            if (isHome) {
+                                IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                    Icon(Icons.Filled.Menu, contentDescription = "설정 메뉴")
                                 }
                             } else {
-                                IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                    Icon(Icons.Filled.Menu, contentDescription = "메뉴 열기")
+                                IconButton(onClick = ::back) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로")
                                 }
                             }
                         },
+                        actions = {
+                            if (baseRoute == Destination.LIBRARY.route) {
+                                TextButton(onClick = { go(Destination.IMPORT) }) { Text("+ 가져오기") }
+                            }
+                        },
                         colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.surface,
+                            containerColor = MaterialTheme.colorScheme.background,
                             titleContentColor = MaterialTheme.colorScheme.onSurface,
                         ),
                     )

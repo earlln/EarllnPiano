@@ -3,22 +3,15 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Seven white keys -->
-    <path android:fillColor="#FFFFFF" android:pathData="M28,32h7.4v44h-7.4z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M36.4,32h7.4v44h-7.4z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M44.8,32h7.4v44h-7.4z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M53.2,32h7.4v44h-7.4z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M61.6,32h7.4v44h-7.4z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M70,32h7.4v44h-7.4z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M78.4,32h7.4v44h-7.4z" />
-    <!-- Black keys -->
-    <path android:fillColor="#1B1725" android:pathData="M32.6,32h5.8v27h-5.8z" />
-    <path android:fillColor="#1B1725" android:pathData="M41,32h5.8v27H41z" />
-    <path android:fillColor="#1B1725" android:pathData="M57.8,32h5.8v27h-5.8z" />
-    <path android:fillColor="#1B1725" android:pathData="M66.2,32h5.8v27h-5.8z" />
-    <path android:fillColor="#1B1725" android:pathData="M74.6,32h5.8v27h-5.8z" />
-    <!-- Highlighted C-E-G triad -->
-    <path android:fillColor="#7C5CFF" android:pathData="M28,62h7.4v14h-7.4z" />
-    <path android:fillColor="#7C5CFF" android:pathData="M44.8,62h7.4v14h-7.4z" />
-    <path android:fillColor="#7C5CFF" android:pathData="M61.6,62h7.4v14h-7.4z" />
+    <!-- Staff -->
+    <path android:strokeColor="#E5E7EB" android:strokeWidth="2.4"
+        android:pathData="M28,34H80M28,41H80M28,48H80M28,55H80M28,62H80" />
+    <!-- Note: stem and head, in Earlln Sheet Music's blue -->
+    <path android:strokeColor="#60A5FA" android:strokeWidth="4" android:pathData="M63,26V58" />
+    <group android:rotation="-20" android:pivotX="56" android:pivotY="59">
+        <path android:fillColor="#60A5FA" android:pathData="M47,59a9,6.6 0,1 0,18 0a9,6.6 0,1 0,-18 0z" />
+    </group>
+    <!-- A strip of keys: the piano half of the app -->
+    <path android:fillColor="#FFFFFF" android:pathData="M30,72h7.4v12h-7.4zM38.4,72h7.4v12h-7.4zM46.8,72h7.4v12h-7.4zM55.2,72h7.4v12h-7.4zM63.6,72h7.4v12h-7.4zM72,72h7.4v12h-7.4z" />
+    <path android:fillColor="#1F2937" android:pathData="M35.7,72h4.4v7.5h-4.4zM44.1,72h4.4v7.5h-4.4zM60.9,72h4.4v7.5h-4.4zM69.3,72h4.4v7.5h-4.4z" />
 </vector>

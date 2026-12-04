@@ -3,6 +3,13 @@ package com.earlln.piano.ui.library
 import android.graphics.Bitmap
 import android.util.LruCache
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import com.earlln.piano.ui.theme.HitDark
+import com.earlln.piano.ui.theme.HitLight
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -119,8 +126,16 @@ fun LibraryScreen(
                         IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Clear, contentDescription = "지우기") }
                     }
                 },
-                placeholder = { Text("제목 · 아티스트 · 태그 · 키 · 코드") },
-                supportingText = { Text("예: 머무르  /  키:G  /  코드:F#m7  /  Am7 (A-7, Amin7도 찾음)") },
+                placeholder = { Text("제목, 아티스트, 태그 또는 코드 (예: G, F#m7, D/F#)") },
+                shape = RoundedCornerShape(10.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                ),
+                supportingText = {
+                    Text("코드처럼 보이는 단어(G, Am7, Bb/D …)는 곡의 키와 사용된 코드에서 찾습니다. 키:G 로 키만, 코드:G 로 사용된 코드만 찾을 수도 있습니다.")
+                },
             )
         }
         item {
@@ -199,19 +214,23 @@ private fun SyncLine(state: LibraryState, shown: Int) {
     )
 }
 
-/** One score in a list: thumbnail, title, artist and what matched the search. */
+/** What a chip on a score says, and how it is drawn. */
+private enum class ChipKind { KEY, HIT, TAG }
+
+/** One score in a list, as Earlln Sheet Music draws it: a bordered card, the first page small. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ScoreRow(score: Score, hit: ScoreSearch.Hit?, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Card(
+    Surface(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(12.dp),
     ) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(10.dp)) {
             Thumbnail(score)
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     score.title,
@@ -221,16 +240,16 @@ fun ScoreRow(score: Score, hit: ScoreSearch.Hit?, onClick: () -> Unit, modifier:
                     overflow = TextOverflow.Ellipsis,
                 )
                 val sub = listOf(score.meta.artist, score.pageLabel).filter { it.isNotBlank() }.joinToString(" · ")
-                Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val chips = buildList {
-                    if (score.meta.key.isNotBlank()) add(Triple("키 ${score.meta.key}", hit?.keyHit == true, true))
-                    hit?.chordHits?.forEach { add(Triple(it, true, false)) }
-                    score.meta.tags.take(3).forEach { add(Triple("#$it", false, false)) }
+                    if (score.meta.key.isNotBlank()) add("키 ${score.meta.key}" to if (hit?.keyHit == true) ChipKind.HIT else ChipKind.KEY)
+                    hit?.chordHits?.forEach { add(it to ChipKind.HIT) }
+                    score.meta.tags.take(3).forEach { add("#$it" to ChipKind.TAG) }
                 }
                 if (chips.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        chips.forEach { (label, strong, _) -> Chip(label, strong) }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        chips.forEach { (label, kind) -> Chip(label, kind) }
                     }
                 }
             }
@@ -239,13 +258,21 @@ fun ScoreRow(score: Score, hit: ScoreSearch.Hit?, onClick: () -> Unit, modifier:
 }
 
 @Composable
-private fun Chip(label: String, strong: Boolean) {
-    Surface(
-        color = if (strong) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-        contentColor = if (strong) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-        shape = RoundedCornerShape(8.dp),
-    ) {
-        Text(label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+private fun Chip(label: String, kind: ChipKind) {
+    val scheme = MaterialTheme.colorScheme
+    val dark = scheme.background.luminance() < 0.5f
+    val (fill, text, line) = when (kind) {
+        ChipKind.KEY -> Triple(Color.Transparent, scheme.primary, scheme.primary)
+        ChipKind.HIT -> Triple(if (dark) HitDark else HitLight, scheme.onSurface, Color.Transparent)
+        ChipKind.TAG -> Triple(Color.Transparent, scheme.onSurfaceVariant, scheme.outlineVariant)
+    }
+    Surface(color = fill, contentColor = text, shape = RoundedCornerShape(50), border = BorderStroke(1.dp, line)) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (kind == ChipKind.KEY) FontWeight.SemiBold else FontWeight.Normal,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+        )
     }
 }
 
@@ -258,9 +285,10 @@ private val thumbCache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
 private fun Thumbnail(score: Score) {
     val first = score.pages.firstOrNull()
     val box = Modifier
-        .size(width = 56.dp, height = 76.dp)
+        .size(width = 64.dp, height = 84.dp)
         .clip(RoundedCornerShape(6.dp))
-        .background(MaterialTheme.colorScheme.surface)
+        .background(Color.White)
+        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
     if (first !is ScorePage.Image) {
         Box(box, contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.PictureAsPdf, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -275,7 +303,7 @@ private fun Thumbnail(score: Score) {
     }
     Box(box, contentAlignment = Alignment.Center) {
         bitmap?.let {
-            Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize())
         }
     }
 }

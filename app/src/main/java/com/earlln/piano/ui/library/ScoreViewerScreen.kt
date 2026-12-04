@@ -17,6 +17,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.zIndex
 import com.earlln.piano.sheet.LivePages
+import com.earlln.piano.ui.theme.ViewerBackground
+import com.earlln.piano.ui.theme.ViewerBar
+import com.earlln.piano.ui.theme.Violet300
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -196,7 +200,7 @@ fun ScoreViewerScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(ViewerBackground)
             .focusRequester(focus)
             .focusable()
             .onKeyEvent { event ->
@@ -238,7 +242,7 @@ fun ScoreViewerScreen(
         }
 
         AnimatedVisibility(visible = chromeVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
-            Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f), shadowElevation = 4.dp) {
+            Surface(color = ViewerBar, contentColor = Color(0xFFEEEEEE)) {
                 Row(
                     Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -249,7 +253,7 @@ fun ScoreViewerScreen(
                         Text(
                             metaLine(score, shift),
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = Color(0xFFAAAAAA),
                             maxLines = 1,
                         )
                     }
@@ -309,13 +313,15 @@ fun ScoreViewerScreen(
             visible = chromeVisible || status != null,
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+            modifier = Modifier.align(Alignment.BottomCenter),
         ) {
-            Surface(color = Color.Black.copy(alpha = 0.65f), contentColor = Color.White, shape = RoundedCornerShape(50)) {
+            // A full-width footer bar under the page, as in Earlln Sheet Music.
+            Surface(color = ViewerBar, contentColor = Color(0xFFEEEEEE), modifier = Modifier.fillMaxWidth()) {
                 Text(
                     status ?: "${pager.currentPage + 1} / ${list.size}",
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 6.dp),
                     style = MaterialTheme.typography.labelLarge,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }
         }
@@ -666,16 +672,32 @@ private fun SystemBars(visible: Boolean) {
     DisposableEffect(visible) {
         val controller = WindowCompat.getInsetsController(window, view)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        // The viewer is dark: the bars over it are drawn dark with light icons while it is open.
+        val statusColor = window.statusBarColor
+        val navColor = window.navigationBarColor
+        val lightStatus = controller.isAppearanceLightStatusBars
+        val lightNav = controller.isAppearanceLightNavigationBars
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
         if (visible) controller.show(WindowInsetsCompat.Type.systemBars())
         else controller.hide(WindowInsetsCompat.Type.systemBars())
-        onDispose { controller.show(WindowInsetsCompat.Type.systemBars()) }
+        onDispose {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            window.statusBarColor = statusColor
+            window.navigationBarColor = navColor
+            controller.isAppearanceLightStatusBars = lightStatus
+            controller.isAppearanceLightNavigationBars = lightNav
+        }
     }
 }
 
 /** A toolbar button with its name under it, so nobody has to guess what an icon does. */
 @Composable
 private fun ToolButton(icon: ImageVector, label: String, onClick: () -> Unit, active: Boolean = false) {
-    val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+    // Drawn on the dark viewer bar: light by default, blue when the setting is on.
+    val tint = if (active) Violet300 else LocalContentColor.current
     Column(
         Modifier
             .clip(RoundedCornerShape(10.dp))
