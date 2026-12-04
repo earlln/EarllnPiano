@@ -16,54 +16,81 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 
-// A deep indigo taken from a piano's fallboard, with a violet accent for highlighted keys.
-val Indigo900 = Color(0xFF1B1725)
-val Violet500 = Color(0xFF7C5CFF)
-val Violet300 = Color(0xFFB3A0FF)
+// The look of Earlln Sheet Music: off-white paper, white cards with a hairline border,
+// one clear blue for what can be pressed. Dark mode follows its night palette.
+val Indigo900 = Color(0xFF1F2937)
+val Violet500 = Color(0xFF2563EB)
+val Violet300 = Color(0xFF60A5FA)
 val Amber400 = Color(0xFFFFB74D)
 val Teal400 = Color(0xFF4DD0C7)
 val Rose400 = Color(0xFFFF7597)
 
+/** Search hits: the yellow Earlln Sheet Music marks matched chords with. */
+val HitLight = Color(0xFFFDE68A)
+val HitDark = Color(0xFF854D0E)
+
+/** The score viewer's backdrop and bars, dark so the page stands out. */
+val ViewerBackground = Color(0xFF2B2B2B)
+val ViewerBar = Color(0x8C000000)
+
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF5B3FD6),
+    primary = Color(0xFF2563EB),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFE5DEFF),
-    onPrimaryContainer = Color(0xFF1B0A63),
-    secondary = Color(0xFF00796B),
+    primaryContainer = Color(0xFFDBEAFE),
+    onPrimaryContainer = Color(0xFF1E3A8A),
+    secondary = Color(0xFF475569),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFB9F0E8),
-    onSecondaryContainer = Color(0xFF00201C),
-    tertiary = Color(0xFFB26A00),
-    tertiaryContainer = Color(0xFFFFDDB0),
-    onTertiaryContainer = Color(0xFF2B1700),
-    background = Color(0xFFFBF8FF),
-    onBackground = Color(0xFF1A1A21),
-    surface = Color(0xFFFBF8FF),
-    onSurface = Color(0xFF1A1A21),
-    surfaceVariant = Color(0xFFE6E1EF),
-    onSurfaceVariant = Color(0xFF48454F),
-    outline = Color(0xFF79757F),
+    secondaryContainer = Color(0xFFE2E8F0),
+    onSecondaryContainer = Color(0xFF0F172A),
+    tertiary = Color(0xFFB45309),
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFFEF3C7),
+    onTertiaryContainer = Color(0xFF451A03),
+    background = Color(0xFFF6F7F9),
+    onBackground = Color(0xFF111827),
+    surface = Color(0xFFF6F7F9),
+    onSurface = Color(0xFF111827),
+    surfaceVariant = Color(0xFFFFFFFF),
+    onSurfaceVariant = Color(0xFF6B7280),
+    surfaceTint = Color(0xFFF6F7F9),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFFFFFF),
+    surfaceContainer = Color(0xFFFFFFFF),
+    surfaceContainerHigh = Color(0xFFFFFFFF),
+    surfaceContainerHighest = Color(0xFFF3F4F6),
+    outline = Color(0xFFD1D5DB),
+    outlineVariant = Color(0xFFE5E7EB),
+    error = Color(0xFFDC2626),
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Violet300,
-    onPrimary = Color(0xFF2A1B6B),
-    primaryContainer = Color(0xFF3F2FA0),
-    onPrimaryContainer = Color(0xFFE5DEFF),
-    secondary = Teal400,
-    onSecondary = Color(0xFF00352F),
-    secondaryContainer = Color(0xFF005048),
-    onSecondaryContainer = Color(0xFFB9F0E8),
-    tertiary = Amber400,
-    tertiaryContainer = Color(0xFF6B4400),
-    onTertiaryContainer = Color(0xFFFFDDB0),
-    background = Indigo900,
-    onBackground = Color(0xFFE7E1EC),
-    surface = Indigo900,
-    onSurface = Color(0xFFE7E1EC),
-    surfaceVariant = Color(0xFF2E2A38),
-    onSurfaceVariant = Color(0xFFC9C4D4),
-    outline = Color(0xFF938F9C),
+    primary = Color(0xFF60A5FA),
+    onPrimary = Color(0xFF0B1220),
+    primaryContainer = Color(0xFF1E3A5F),
+    onPrimaryContainer = Color(0xFFDBEAFE),
+    secondary = Color(0xFF94A3B8),
+    onSecondary = Color(0xFF0F172A),
+    secondaryContainer = Color(0xFF263241),
+    onSecondaryContainer = Color(0xFFE2E8F0),
+    tertiary = Color(0xFFF59E0B),
+    onTertiary = Color(0xFF1C1003),
+    tertiaryContainer = Color(0xFF3F3A12),
+    onTertiaryContainer = Color(0xFFFEF3C7),
+    background = Color(0xFF0F1115),
+    onBackground = Color(0xFFE5E7EB),
+    surface = Color(0xFF0F1115),
+    onSurface = Color(0xFFE5E7EB),
+    surfaceVariant = Color(0xFF181B21),
+    onSurfaceVariant = Color(0xFF9CA3AF),
+    surfaceTint = Color(0xFF0F1115),
+    surfaceContainerLowest = Color(0xFF0B0D10),
+    surfaceContainerLow = Color(0xFF181B21),
+    surfaceContainer = Color(0xFF181B21),
+    surfaceContainerHigh = Color(0xFF1F232A),
+    surfaceContainerHighest = Color(0xFF262B33),
+    outline = Color(0xFF3A3F47),
+    outlineVariant = Color(0xFF2A2F37),
+    error = Color(0xFFF87171),
 )
 
 private val PianoTypography = Typography(

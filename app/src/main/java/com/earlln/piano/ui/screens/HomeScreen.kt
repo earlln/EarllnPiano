@@ -1,26 +1,33 @@
 package com.earlln.piano.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.PhotoFilter
+import androidx.compose.material.icons.filled.Piano
+import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,14 +35,26 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.earlln.piano.BuildConfig
+import com.earlln.piano.R
 import com.earlln.piano.library.Score
 import com.earlln.piano.library.ScoreLibrary
 import com.earlln.piano.ui.Destination
 import com.earlln.piano.ui.library.ScoreRow
 
-/** Landing screen: the library at a glance, the scores opened last, and every part of the app. */
+/**
+ * Landing screen, laid out like Earlln Sheet Music's: the app's icon and name, one large
+ * button per part of the app with the library first, and the scores opened last below.
+ * Settings are behind ⚙ at the top right.
+ */
 @Composable
 fun HomeScreen(
     contentPadding: PaddingValues,
@@ -50,119 +69,144 @@ fun HomeScreen(
     // Coming back to the app is when another device's changes should show up.
     LaunchedEffect(Unit) { ScoreLibrary.sync() }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            top = contentPadding.calculateTopPadding() + 8.dp,
-            bottom = contentPadding.calculateBottomPadding() + 32.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                shape = RoundedCornerShape(20.dp),
-            ) {
-                Column(Modifier.padding(18.dp)) {
-                    Text("내 악보함", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        when {
-                            !library.connected -> "저장소 연결 필요"
-                            library.syncing -> "${library.scores.size}곡 · 동기화 중…"
-                            else -> "${library.scores.size}곡 · 저장소 연결됨"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier.widthIn(max = 620.dp).fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = contentPadding.calculateTopPadding(),
+                bottom = contentPadding.calculateBottomPadding() + 40.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Image(
+                        painterResource(R.drawable.ic_app_logo),
+                        contentDescription = null,
+                        modifier = Modifier
+                            .size(76.dp)
+                            .shadow(10.dp, RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(18.dp)),
                     )
-                    library.message?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.height(12.dp))
+                    Text("EarllnPiano", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "버전 ${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val status = when {
+                        library.message != null -> library.message
+                        !library.connected -> "먼저 오른쪽 위 ⚙ → 악보 저장소에서 저장소를 연결해 주세요."
+                        else -> null
                     }
-                    Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (library.connected) {
-                            Button(onClick = { onNavigate(Destination.LIBRARY) }) { Text("악보 목록") }
-                            FilledTonalButton(onClick = { onNavigate(Destination.IMPORT) }) { Text("가져오기") }
-                        } else {
-                            Button(onClick = { onNavigate(Destination.REPO) }) { Text("저장소 연결하기") }
-                        }
+                    status?.let {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center,
+                            color = if (library.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
-        }
 
-        if (recent.isNotEmpty()) {
+            item {
+                HomeButton(
+                    icon = Icons.Filled.QueueMusic,
+                    title = "악보 목록",
+                    subtitle = when {
+                        library.syncing -> "${library.scores.size}곡 · 동기화 중…"
+                        library.scores.isNotEmpty() -> "${library.scores.size}곡 · 검색 · 보기"
+                        else -> "검색 · 보기"
+                    },
+                    primary = true,
+                    onClick = { onNavigate(Destination.LIBRARY) },
+                )
+            }
+            item {
+                HomeButton(Icons.Filled.AddPhotoAlternate, "악보 가져오기", "캡처·사진에서 자동 자르기") {
+                    onNavigate(Destination.IMPORT)
+                }
+            }
+            item {
+                HomeButton(Icons.Filled.PhotoFilter, "악보 코드 변환", "악보 사진의 코드를 원하는 키로") {
+                    onNavigate(Destination.CONVERTER)
+                }
+            }
+            item {
+                HomeButton(Icons.Filled.Piano, "코드 사전", "건반 그림으로 보는 모든 코드") {
+                    onNavigate(Destination.CHORDS)
+                }
+            }
+            item {
+                HomeButton(Icons.Filled.GraphicEq, "스케일 & 다이아토닉", "조성별 구성음과 어울리는 코드") {
+                    onNavigate(Destination.SCALES)
+                }
+            }
+
             item {
                 Text(
                     "최근 본 악보",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 20.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 18.dp, bottom = 2.dp),
                 )
+            }
+            if (recent.isEmpty()) {
+                item {
+                    Text(
+                        "아직 열어 본 악보가 없습니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             items(recent, key = { "recent-" + it.id }) { score ->
-                ScoreRow(
-                    score = score,
-                    hit = null,
-                    onClick = { onOpenScore(score) },
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
+                ScoreRow(score = score, hit = null, onClick = { onOpenScore(score) })
             }
-        }
-
-        item {
-            Text(
-                "바로가기",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            )
-        }
-        items(
-            Destination.entries.filter { it != Destination.HOME },
-            key = { it.route },
-        ) { destination ->
-            MenuCard(
-                destination = destination,
-                onClick = { onNavigate(destination) },
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** A large home button: an icon tile, a name and one line saying what is inside. */
 @Composable
-private fun MenuCard(
-    destination: Destination,
+private fun HomeButton(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    primary: Boolean = false,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    Card(
+    val scheme = MaterialTheme.colorScheme
+    Surface(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-        ),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = if (primary) scheme.primary else scheme.surfaceVariant,
+        contentColor = if (primary) scheme.onPrimary else scheme.onSurface,
+        border = if (primary) null else BorderStroke(1.dp, scheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
     ) {
-        Row(
-            Modifier.padding(18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                destination.icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(28.dp),
-            )
-            Spacer(Modifier.width(16.dp))
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (primary) Color.White.copy(alpha = 0.2f) else scheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = if (primary) Color.White else scheme.primary)
+            }
+            Spacer(Modifier.size(14.dp))
             Column {
-                Text(destination.title, style = MaterialTheme.typography.titleMedium)
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    destination.subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (primary) Color.White.copy(alpha = 0.85f) else scheme.onSurfaceVariant,
                 )
             }
         }
