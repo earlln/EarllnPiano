@@ -309,8 +309,9 @@ fun ScoreViewerScreen(
                     scope.launch {
                         try {
                             ScoreLibrary.deleteScore(score.id)
+                            // The score leaving the library closes the viewer (see above);
+                            // going back here as well would close the list behind it too.
                             confirmDelete = false
-                            onBack()
                         } catch (e: SyncException) {
                             error = "삭제하지 못했습니다: ${e.message}"
                         } finally {

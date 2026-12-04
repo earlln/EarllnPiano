@@ -50,17 +50,22 @@ object PageLoader {
         }
     }
 
-    /** A PNG of the page for the chord converter, at a size the recogniser reads well. */
+    /** A file of the page for the chord converter, at a size the recogniser reads well. */
     suspend fun exportForConverter(page: ViewPage, cacheDir: File): File? = withContext(Dispatchers.IO) {
-        val bitmap = when (page) {
+        when (page) {
             // Images go across untouched: re-encoding would only lose detail.
-            is ViewPage.Image -> return@withContext ScoreLibrary.file(page.path)
-            is ViewPage.PdfPage -> pdfLock.withLock { renderPdf(ScoreLibrary.file(page.path), page.index, 2400) }
-        } ?: return@withContext null
-        val out = File(cacheDir, "converter-page.png")
-        out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        bitmap.recycle()
-        out
+            is ViewPage.Image -> ScoreLibrary.file(page.path)
+            is ViewPage.PdfPage -> {
+                val bitmap = pdfLock.withLock { renderPdf(ScoreLibrary.file(page.path), page.index, 2400) }
+                    ?: return@withContext null
+                // One file per page: the converter skips a path it has just opened.
+                val name = "converter-${Integer.toHexString(page.path.hashCode())}-${page.index}.png"
+                val out = File(File(cacheDir, "converter").apply { mkdirs() }, name)
+                out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                bitmap.recycle()
+                out
+            }
+        }
     }
 
     private fun pdfPageCount(file: File): Int =
