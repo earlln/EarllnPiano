@@ -130,12 +130,17 @@ fun SheetConverterScreen(
     modifier: Modifier = Modifier,
     initialFile: String? = null,
     initialKey: String? = null,
+    batchPage: Int? = null,
+    onBatchApplied: () -> Unit = {},
     viewModel: SheetConverterViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsState()
     // A page sent from the library viewer opens straight away, in the score's own key.
-    LaunchedEffect(initialFile) {
-        if (initialFile != null) viewModel.loadLibraryPage(initialFile, initialKey)
+    LaunchedEffect(initialFile, batchPage) {
+        when {
+            batchPage != null -> viewModel.loadBatchPage(batchPage)
+            initialFile != null -> viewModel.loadLibraryPage(initialFile, initialKey)
+        }
     }
     val context = LocalContext.current
     var showResult by remember { mutableStateOf(true) }
@@ -382,6 +387,14 @@ fun SheetConverterScreen(
 
                     if (state.entries.isNotEmpty()) {
                         Spacer(Modifier.height(12.dp))
+                        if (state.batchPage != null) {
+                            Button(
+                                onClick = { viewModel.applyToBatch(onBatchApplied) },
+                                enabled = state.stage == ConverterStage.READY,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("고친 내용을 전체 변환에 반영 (${state.batchPage!! + 1}쪽)") }
+                            Spacer(Modifier.height(8.dp))
+                        }
                         SheetActions(
                             state = state,
                             context = context,
@@ -711,7 +724,7 @@ private fun SheetActions(
                 OutlinedButton(onClick = onSave, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Filled.Save, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("저장")
+                    Text("갤러리에 저장")
                 }
                 OutlinedButton(
                     onClick = {
@@ -765,7 +778,7 @@ private fun LabelRow(text: String) {
 }
 
 @Composable
-private fun KeyPicker(
+internal fun KeyPicker(
     selected: Key,
     onSelect: (Key) -> Unit,
     modifier: Modifier = Modifier,

@@ -11,6 +11,10 @@ package com.earlln.piano.library
 object LibraryIndex {
 
     private val SCORE_FILE = Regex("^scores/([^/]+)/([^/]+)$")
+    private val ORIGINAL_FILE = Regex("^scores/([^/]+)/original/([^/]+)$")
+
+    /** Where a converted score keeps its pages as they were. */
+    const val ORIGINAL_DIR = "original"
     private val IMAGE = Regex("\\.(jpe?g|png|webp|gif|avif)$", RegexOption.IGNORE_CASE)
     private val PDF = Regex("\\.pdf$", RegexOption.IGNORE_CASE)
 
@@ -24,7 +28,13 @@ object LibraryIndex {
      */
     fun build(paths: Collection<String>, metaOf: (folder: String) -> ScoreMeta?): List<Score> {
         val folders = linkedMapOf<String, MutableList<String>>()
+        val originals = hashMapOf<String, MutableList<String>>()
         for (path in paths) {
+            val kept = ORIGINAL_FILE.matchEntire(path)
+            if (kept != null) {
+                originals.getOrPut(kept.groupValues[1]) { mutableListOf() } += kept.groupValues[2]
+                continue
+            }
             val match = SCORE_FILE.matchEntire(path) ?: continue
             folders.getOrPut(match.groupValues[1]) { mutableListOf() } += match.groupValues[2]
         }
@@ -40,7 +50,15 @@ object LibraryIndex {
             }
             if (pages.isEmpty()) return@mapNotNull null
             val meta = if ("meta.json" in files) metaOf(folder) else null
-            Score(folder, meta ?: ScoreMeta(), pages)
+            val kept = originals[folder].orEmpty().sortedWith(NaturalOrder).mapNotNull { name ->
+                val path = "scores/$folder/$ORIGINAL_DIR/$name"
+                when {
+                    PDF.containsMatchIn(name) -> ScorePage.Pdf(path)
+                    IMAGE.containsMatchIn(name) -> ScorePage.Image(path)
+                    else -> null
+                }
+            }
+            Score(folder, meta ?: ScoreMeta(), pages, kept)
         }
     }
 

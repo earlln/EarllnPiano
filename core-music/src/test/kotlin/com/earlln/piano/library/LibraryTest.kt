@@ -78,4 +78,23 @@ class LibraryTest {
         assertEquals("기타: 원래 코드 모양 그대로 카포 2프렛", ScoreTranspose.capoHint(2))
         assertNull(ScoreTranspose.capoHint(0))
     }
+
+    @Test
+    fun `a converted score keeps its originals apart from its pages`() {
+        val converted = LibraryIndex.build(
+            listOf(
+                "scores/song/01.jpg",
+                "scores/song/02.jpg",
+                "scores/song/meta.json",
+                "scores/song/original/01.jpg",
+                "scores/song/original/02.jpg",
+                "scores/song/original/meta.json",
+            ),
+        ) { ScoreMeta(title = "Song", key = "F#") }
+        val song = converted.single()
+        assertEquals(2, song.pages.size)
+        assertTrue(song.hasOriginal)
+        assertEquals(listOf("scores/song/original/01.jpg", "scores/song/original/02.jpg"), song.originals.map { it.path })
+        assertTrue(!library[1].hasOriginal)
+    }
 }

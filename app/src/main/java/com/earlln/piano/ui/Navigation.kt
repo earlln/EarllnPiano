@@ -38,8 +38,15 @@ object Routes {
 
     fun score(id: String, page: Int = 0): String = "score/${android.net.Uri.encode(id)}?page=$page"
 
-    /** The converter, optionally opening a page handed over from the viewer. */
-    const val CONVERTER = "converter?file={file}&key={key}"
+    /** The converter, optionally opening a page handed over from the viewer or a batch. */
+    const val CONVERTER = "converter?file={file}&key={key}&batch={batch}"
+
+    fun converterBatchPage(index: Int): String = "converter?batch=$index"
+
+    /** Converting a whole score to another key. */
+    const val CONVERT_SCORE = "convert/{id}"
+
+    fun convertScore(id: String): String = "convert/${android.net.Uri.encode(id)}"
 
     fun converter(file: String, key: String): String =
         "converter?file=${android.net.Uri.encode(file)}&key=${android.net.Uri.encode(key)}"
