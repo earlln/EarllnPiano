@@ -71,8 +71,25 @@ jobs:
 
       - name: Decode signing keystore
         if: env.KEYSTORE_BASE64 != ''
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
-          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/earllnpiano.jks"
+          # A value pasted from Windows often ends in CR/LF; base64 rejects those.
+          printf '%s' "$KEYSTORE_BASE64" | tr -d ' \r\n\t' | base64 --decode > "$RUNNER_TEMP/earllnpiano.jks" || {
+            echo "::error::KEYSTORE_BASE64 is not valid base64. Copy the whole output of the base64 command again."
+            exit 1
+          }
+          # Check the password and alias now, so a mistake reads as one rather than as a build failure.
+          if ! keytool -list -keystore "$RUNNER_TEMP/earllnpiano.jks" -storepass "$KEYSTORE_PASSWORD" > "$RUNNER_TEMP/keys.txt" 2>&1; then
+            echo "::error::The keystore did not open with KEYSTORE_PASSWORD. Check the password secret."
+            exit 1
+          fi
+          if ! keytool -list -keystore "$RUNNER_TEMP/earllnpiano.jks" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+            echo "::error::KEY_ALIAS was not found in the keystore. Aliases present:"
+            grep -i "PrivateKeyEntry" "$RUNNER_TEMP/keys.txt" | cut -d, -f1 || true
+            exit 1
+          fi
           echo "PIANO_KEYSTORE_FILE=$RUNNER_TEMP/earllnpiano.jks" >> "$GITHUB_ENV"
 
       - name: Run unit tests
