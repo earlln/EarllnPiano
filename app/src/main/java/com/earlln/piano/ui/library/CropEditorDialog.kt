@@ -44,6 +44,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -74,8 +77,18 @@ fun CropEditorDialog(
     var enhance by remember { mutableStateOf(page.enhance) }
     var busy by remember { mutableStateOf(false) }
 
-    // decorFitsSystemWindows = false hands the dialog the system bar sizes, so the paddings
-    // below keep everything clear of the navigation bar (it used to cover the buttons).
+    // The dialog's own window does not report the system bars on every phone, so their
+    // sizes are read from the app's window, which always has them, and kept clear by hand.
+    // (Before, the navigation bar covered the buttons at the bottom.)
+    val hostView = LocalView.current
+    val density = LocalDensity.current
+    val bars = remember(hostView) {
+        ViewCompat.getRootWindowInsets(hostView)
+            ?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+    }
+    val topInset = with(density) { (bars?.top ?: 0).toDp() }
+    val bottomInset = with(density) { (bars?.bottom ?: 0).toDp() }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -84,8 +97,7 @@ fun CropEditorDialog(
             Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .statusBarsPadding()
-                .navigationBarsPadding(),
+                .padding(top = topInset, bottom = bottomInset + 12.dp),
         ) {
             // Cancel and done at the top, where no system bar can cover them.
             Row(
