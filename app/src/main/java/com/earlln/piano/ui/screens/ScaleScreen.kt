@@ -1,5 +1,10 @@
 package com.earlln.piano.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -61,6 +66,12 @@ fun ScaleScreen(
     val scaleType = remember(scaleTypeId) { ScaleType.byId(scaleTypeId) ?: ScaleType.MAJOR }
     val key = remember(tonic, scaleType) { Key(tonic, scaleType) }
     val diatonic = remember(key, seventh) { key.diatonicChords(seventh) }
+    var showPairs by rememberSaveable { mutableStateOf(false) }
+
+    fun open(target: Key) {
+        tonicKey = "${target.tonic.letter}:${target.tonic.accidental}"
+        scaleTypeId = target.type.id
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -134,6 +145,7 @@ fun ScaleScreen(
                         "${key.keySignatureText} · ${key.notes.joinToString(" ") { it.prettyName }}",
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    RelativeLine(key = key, onOpen = ::open)
                     Spacer(Modifier.height(14.dp))
                     PianoKeyboard(
                         highlights = noteHighlights(key.notes, startOctave = 4),
@@ -142,6 +154,16 @@ fun ScaleScreen(
                     )
                 }
             }
+        }
+
+        item {
+            RelativePairsCard(
+                current = key,
+                expanded = showPairs,
+                onToggle = { showPairs = !showPairs },
+                onOpen = ::open,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
         }
 
         if (diatonic.isEmpty()) {
@@ -213,6 +235,98 @@ fun ScaleScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 ChordRow(chord = entry.chord, onClick = { onChordClick(entry.chord) })
+            }
+        }
+    }
+}
+
+/** `나란한조: A 마이너` under the key, pressed to go there; a mode lists the pair it shares. */
+@Composable
+private fun RelativeLine(key: Key, onOpen: (Key) -> Unit) {
+    val relative = key.relative
+    val pair = key.signaturePair ?: return
+    Spacer(Modifier.height(8.dp))
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (relative != null) {
+            Text("나란한조", style = MaterialTheme.typography.labelLarge)
+            AssistChip(onClick = { onOpen(relative) }, label = { Text(keyLabel(relative)) })
+        } else {
+            Text("조표가 같은 키", style = MaterialTheme.typography.labelLarge)
+            AssistChip(onClick = { onOpen(pair.first) }, label = { Text(keyLabel(pair.first)) })
+            AssistChip(onClick = { onOpen(pair.second) }, label = { Text(keyLabel(pair.second)) })
+        }
+    }
+}
+
+private fun keyLabel(key: Key): String =
+    key.tonic.prettyName + if (key.type == ScaleType.NATURAL_MINOR) " 마이너" else " 메이저"
+
+private fun signatureLabel(fifths: Int): String = when {
+    fifths > 0 -> "♯$fifths"
+    fifths < 0 -> "♭${-fifths}"
+    else -> "없음"
+}
+
+/**
+ * Every major key beside its relative minor, from seven flats to seven sharps. The row of
+ * the key on screen is marked, and every key opens when pressed.
+ */
+@Composable
+private fun RelativePairsCard(
+    current: Key,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onOpen: (Key) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val mine = current.signaturePair
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        shape = RoundedCornerShape(16.dp),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("나란한조 표", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "조표가 같은 메이저 · 마이너 15쌍",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = onToggle) { Text(if (expanded) "접기" else "펼치기") }
+            }
+            if (!expanded) return@Column
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Text("조표", Modifier.width(56.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("메이저", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("마이너", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Key.RELATIVE_PAIRS.forEach { (major, minor) ->
+                val here = mine != null && mine.first.fifths == major.fifths
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (here) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        signatureLabel(major.fifths),
+                        Modifier.width(56.dp).padding(start = 4.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (here) FontWeight.Bold else FontWeight.Normal,
+                    )
+                    TextButton(onClick = { onOpen(major) }, modifier = Modifier.weight(1f)) {
+                        Text(major.tonic.prettyName, fontWeight = FontWeight.SemiBold)
+                    }
+                    TextButton(onClick = { onOpen(minor) }, modifier = Modifier.weight(1f)) {
+                        Text(minor.tonic.prettyName + "m", fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
     }

@@ -88,6 +88,34 @@ data class Key(val tonic: Note, val type: ScaleType = ScaleType.MAJOR) {
 
     val prefersFlats: Boolean get() = fifths < 0
 
+    /**
+     * The major key and the minor key written with this key's signature — its relative pair.
+     * C major and A minor both have no sharps or flats; E♭ major and C minor both have three
+     * flats. For a mode (D dorian) these are the major and minor sharing its signature.
+     * Null for the shapes without a key signature (pentatonic, blues).
+     */
+    val signaturePair: Pair<Key, Key>?
+        get() {
+            if (!type.isHeptatonic) return null
+            val major = when (type) {
+                ScaleType.MAJOR -> this
+                else -> COMMON_KEYS.firstOrNull { it.type == ScaleType.MAJOR && it.fifths == fifths } ?: return null
+            }
+            return major to Key(major.tonic.transposeBy(5, 9), ScaleType.NATURAL_MINOR)
+        }
+
+    /**
+     * The other key of the relative pair: A minor for C major, C major for A minor. For the
+     * harmonic and melodic minors it is the major of the same signature; for other modes null,
+     * since "relative" names the major–minor pair only.
+     */
+    val relative: Key?
+        get() = when (type) {
+            ScaleType.MAJOR -> signaturePair?.second
+            ScaleType.NATURAL_MINOR, ScaleType.HARMONIC_MINOR, ScaleType.MELODIC_MINOR -> signaturePair?.first
+            else -> null
+        }
+
     /** `♯ 2개`, `♭ 3개`, `조표 없음` — shown next to the key picker. */
     val keySignatureText: String
         get() = when {
@@ -147,6 +175,16 @@ data class Key(val tonic: Note, val type: ScaleType = ScaleType.MAJOR) {
         private val ROMAN = arrayOf("I", "II", "III", "IV", "V", "VI", "VII")
 
         /** Every major and natural-minor key, in circle-of-fifths order, for the key pickers. */
+        /**
+         * Every major key with its relative minor, from seven flats to seven sharps — the
+         * circle of fifths as a table.
+         */
+        val RELATIVE_PAIRS: List<Pair<Key, Key>> by lazy {
+            COMMON_KEYS.filter { it.type == ScaleType.MAJOR }
+                .sortedBy { it.fifths }
+                .mapNotNull { it.signaturePair }
+        }
+
         val COMMON_KEYS: List<Key> by lazy {
             val majors = listOf(
                 Note(0, 0),  // C
