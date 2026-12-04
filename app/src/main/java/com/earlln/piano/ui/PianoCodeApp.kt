@@ -10,7 +10,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -59,8 +65,6 @@ import kotlinx.coroutines.launch
 @Composable
 fun PianoCodeApp() {
     val navController = rememberNavController()
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val baseRoute = currentRoute?.substringBefore('?')
@@ -83,105 +87,82 @@ fun PianoCodeApp() {
         if (!navController.popBackStack()) go(Destination.HOME)
     }
 
-    // Settings live behind ≡ on the home screen, as in Earlln Sheet Music; everything else
-    // is reached from the home buttons and left with ←.
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        gesturesEnabled = isHome || drawerState.isOpen,
-        drawerContent = {
-            ModalDrawerSheet {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Spacer(Modifier.height(24.dp))
-                    Text(
-                        "설정",
-                        style = MaterialTheme.typography.headlineMedium,
-                        modifier = Modifier.padding(horizontal = 28.dp),
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    HorizontalDivider()
-                    Spacer(Modifier.height(8.dp))
-                    Destination.entries.filter { it.isSetting }.forEach { item ->
-                        NavigationDrawerItem(
-                            icon = { Icon(item.icon, contentDescription = null) },
-                            label = {
-                                Column {
-                                    Text(item.title, style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        item.subtitle,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+    var settingsOpen by remember { mutableStateOf(false) }
+
+    // Everything is reached from the home buttons and left with ←, as in Earlln Sheet Music;
+    // settings sit behind ⚙ at the top right of the home screen.
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            // The score viewer is full screen and draws its own toolbar.
+            if (!isViewer) {
+                TopAppBar(
+                    title = {
+                        if (!isHome) {
+                            Text(
+                                when {
+                                    isConvertScore -> "악보 전체 코드 변환"
+                                    isBatchPage -> "페이지 고치기"
+                                    else -> destination?.title ?: "코드 상세"
+                                },
+                                maxLines = 1,
+                            )
+                        }
+                    },
+                    navigationIcon = {
+                        if (!isHome) {
+                            IconButton(onClick = ::back) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로")
+                            }
+                        }
+                    },
+                    actions = {
+                        if (baseRoute == Destination.LIBRARY.route) {
+                            TextButton(onClick = { go(Destination.IMPORT) }) { Text("+ 가져오기") }
+                        }
+                        if (isHome) {
+                            Box {
+                                IconButton(onClick = { settingsOpen = true }) {
+                                    Icon(Icons.Filled.Settings, contentDescription = "설정")
                                 }
-                            },
-                            selected = item.route == baseRoute,
-                            onClick = {
-                                scope.launch { drawerState.close() }
-                                go(item)
-                            },
-                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    HorizontalDivider()
-                    Text(
-                        "EarllnPiano ${BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(24.dp),
-                    )
-                }
+                                DropdownMenu(expanded = settingsOpen, onDismissRequest = { settingsOpen = false }) {
+                                    Destination.entries.filter { it.isSetting }.forEach { item ->
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(item.icon, contentDescription = null) },
+                                            text = {
+                                                Column {
+                                                    Text(item.title, style = MaterialTheme.typography.titleSmall)
+                                                    Text(
+                                                        item.subtitle,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            },
+                                            onClick = {
+                                                settingsOpen = false
+                                                go(item)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                )
             }
         },
-    ) {
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            topBar = {
-                // The score viewer is full screen and draws its own toolbar.
-                if (!isViewer) {
-                    TopAppBar(
-                        title = {
-                            if (!isHome) {
-                                Text(
-                                    when {
-                                        isConvertScore -> "악보 전체 코드 변환"
-                                        isBatchPage -> "페이지 고치기"
-                                        else -> destination?.title ?: "코드 상세"
-                                    },
-                                    maxLines = 1,
-                                )
-                            }
-                        },
-                        navigationIcon = {
-                            if (isHome) {
-                                IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                    Icon(Icons.Filled.Menu, contentDescription = "설정 메뉴")
-                                }
-                            } else {
-                                IconButton(onClick = ::back) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로")
-                                }
-                            }
-                        },
-                        actions = {
-                            if (baseRoute == Destination.LIBRARY.route) {
-                                TextButton(onClick = { go(Destination.IMPORT) }) { Text("+ 가져오기") }
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.background,
-                            titleContentColor = MaterialTheme.colorScheme.onSurface,
-                        ),
-                    )
-                }
-            },
-        ) { innerPadding ->
-            AppNavHost(
-                navController = navController,
-                contentPadding = innerPadding,
-                onGo = ::go,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+    ) { innerPadding ->
+        AppNavHost(
+            navController = navController,
+            contentPadding = innerPadding,
+            onGo = ::go,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

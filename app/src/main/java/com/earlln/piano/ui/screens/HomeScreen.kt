@@ -53,7 +53,7 @@ import com.earlln.piano.ui.library.ScoreRow
 /**
  * Landing screen, laid out like Earlln Sheet Music's: the app's icon and name, one large
  * button per part of the app with the library first, and the scores opened last below.
- * Settings are behind ≡ in the top bar.
+ * Settings are behind ⚙ at the top right.
  */
 @Composable
 fun HomeScreen(
@@ -99,7 +99,7 @@ fun HomeScreen(
                     )
                     val status = when {
                         library.message != null -> library.message
-                        !library.connected -> "먼저 ≡ 설정 → 악보 저장소에서 저장소를 연결해 주세요."
+                        !library.connected -> "먼저 오른쪽 위 ⚙ → 악보 저장소에서 저장소를 연결해 주세요."
                         else -> null
                     }
                     status?.let {
