@@ -80,6 +80,20 @@ class LibraryTest {
     }
 
     @Test
+    fun `keyboard chords skip what is not a chord and repeat nothing`() {
+        val song = Score(
+            "x",
+            ScoreMeta(key = "G", chords = listOf("G", "Em7", "후렴", "G", "Am7")),
+            listOf(ScorePage.Image("scores/x/1.jpg")),
+        )
+        assertEquals(listOf("G", "Em7", "Am7"), ScoreTranspose.keyboardChords(song, 0).map { it.moved })
+        val up = ScoreTranspose.keyboardChords(song, 2)
+        assertEquals(listOf("A", "F#m7", "Bm7"), up.map { it.moved })
+        assertEquals("Em7", up[1].original)
+        assertEquals(6, up[1].chord.root.pitchClass)
+    }
+
+    @Test
     fun `a converted score keeps its originals apart from its pages`() {
         val converted = LibraryIndex.build(
             listOf(

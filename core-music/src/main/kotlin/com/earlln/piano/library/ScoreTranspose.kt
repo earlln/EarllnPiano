@@ -40,6 +40,18 @@ object ScoreTranspose {
     fun lines(score: Score, shift: Int): List<Line> =
         score.meta.chords.map { Line(it, move(it, shift, score.keyOrNull)) }
 
+    /** A chord of the score to draw on a keyboard: as written, as played, and parsed. */
+    data class KeyboardChord(val original: String, val moved: String, val chord: Chord)
+
+    /**
+     * The score's chords to draw on keyboards, moved by [shift]: in the order the list keeps
+     * them, each sounding chord once, and without the entries that are not chords at all.
+     */
+    fun keyboardChords(score: Score, shift: Int): List<KeyboardChord> =
+        lines(score, shift)
+            .mapNotNull { line -> Score.parseChord(line.moved)?.let { KeyboardChord(line.original, line.moved, it) } }
+            .distinctBy { it.moved }
+
     /** A line for guitarists: up to 7 frets, the original shapes with a capo. */
     fun capoHint(shift: Int): String? {
         val up = Math.floorMod(shift, 12)
