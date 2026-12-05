@@ -6,22 +6,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Switch
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.zIndex
-import com.earlln.piano.sheet.LivePages
-import com.earlln.piano.ui.theme.ViewerBackground
-import com.earlln.piano.ui.theme.ViewerBar
-import com.earlln.piano.ui.theme.Violet300
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -35,6 +21,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -44,9 +31,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -57,19 +47,26 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FitScreen
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoFilter
+import androidx.compose.material.icons.filled.Piano
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.WidthFull
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -86,6 +83,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -93,6 +91,7 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -108,6 +107,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -117,6 +117,12 @@ import com.earlln.piano.library.ScoreLibrary
 import com.earlln.piano.library.ScoreTranspose
 import com.earlln.piano.library.SyncException
 import com.earlln.piano.library.ViewPage
+import com.earlln.piano.settings.KeyboardSettings
+import com.earlln.piano.sheet.LivePages
+import com.earlln.piano.ui.components.ChordRow
+import com.earlln.piano.ui.theme.ViewerBackground
+import com.earlln.piano.ui.theme.ViewerBar
+import com.earlln.piano.ui.theme.Violet300
 import kotlinx.coroutines.launch
 
 /**
@@ -165,6 +171,7 @@ fun ScoreViewerScreen(
     var chromeVisible by remember { mutableStateOf(true) }
     var fitWidth by remember { mutableStateOf(false) }
     var showTranspose by remember { mutableStateOf(false) }
+    var showChords by remember { mutableStateOf(false) }
     var showEditor by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -205,7 +212,7 @@ fun ScoreViewerScreen(
             .focusRequester(focus)
             .focusable()
             .onKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown || showTranspose || showEditor) return@onKeyEvent false
+                if (event.type != KeyEventType.KeyDown || showTranspose || showChords || showEditor) return@onKeyEvent false
                 // Bluetooth page turners send these keys; so do keyboards.
                 when (event.key) {
                     Key.Spacebar -> { goTo(pager.currentPage + if (event.isShiftPressed) -1 else 1); true }
@@ -264,6 +271,7 @@ fun ScoreViewerScreen(
                         active = shift != 0,
                         onClick = { showTranspose = true },
                     )
+                    ToolButton(icon = Icons.Filled.Piano, label = "건반", onClick = { showChords = true })
                     ToolButton(icon = Icons.Filled.PhotoFilter, label = "코드 변환", onClick = onConvertScore)
                     ToolButton(
                         icon = if (fitWidth) Icons.Filled.FitScreen else Icons.Filled.WidthFull,
@@ -347,6 +355,12 @@ fun ScoreViewerScreen(
                     onConvertScore()
                 },
             )
+        }
+    }
+
+    if (showChords) {
+        ModalBottomSheet(onDismissRequest = { showChords = false }) {
+            ScoreChordsPanel(score = score, shift = shift)
         }
     }
 
@@ -651,6 +665,69 @@ private fun TransposePanel(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** The score's chords, each on a keyboard, in the key the score is being played in. */
+@Composable
+private fun ScoreChordsPanel(score: Score, shift: Int) {
+    val chords = remember(score.meta.chords, score.meta.key, shift) { ScoreTranspose.keyboardChords(score, shift) }
+    val skipped = score.meta.chords.distinct().size - remember(score.meta.chords) {
+        score.meta.chords.distinct().count { Score.parseChord(it) != null }
+    }
+    val signed = ScoreTranspose.signed(shift)
+    LazyColumn(
+        Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Column(Modifier.padding(horizontal = 4.dp)) {
+                Text("이 곡의 코드", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                val notes = listOfNotNull(
+                    "${chords.size}개",
+                    if (signed != 0) "조옮김 ${if (signed > 0) "+" else ""}$signed 반음 반영" else null,
+                    if (KeyboardSettings.prefs.swipeToInvert) "건반을 옆으로 밀면 자리바꿈" else null,
+                )
+                Text(
+                    notes.joinToString(" · "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (chords.isEmpty()) {
+            item {
+                Text(
+                    "곡 정보의 코드 칸이 비어 있습니다. 더보기 → '곡 정보 수정'에서 코드를 입력하면 여기에 건반으로 표시됩니다.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+        }
+        items(chords, key = { it.moved }) { entry ->
+            Column {
+                if (entry.moved != entry.original) {
+                    Text(
+                        "원래 코드 ${entry.original}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
+                    )
+                }
+                ChordRow(chord = entry.chord, onClick = {})
+            }
+        }
+        if (skipped > 0) {
+            item {
+                Text(
+                    "코드로 읽을 수 없는 ${skipped}개는 뺐습니다. '곡 정보 수정'에서 고칠 수 있습니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
             }
         }
     }
