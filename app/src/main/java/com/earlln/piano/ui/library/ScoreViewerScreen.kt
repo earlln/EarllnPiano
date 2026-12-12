@@ -84,6 +84,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -235,6 +236,7 @@ fun ScoreViewerScreen(
         ) { index ->
             ZoomablePage(
                 page = list[index],
+                isCurrent = index == pager.currentPage,
                 liveShift = if (live) shift else 0,
                 keyText = score.meta.key,
                 fitWidth = fitWidth,
@@ -455,6 +457,9 @@ private fun metaLine(score: Score, shift: Int): String {
     return parts.filter { it.isNotBlank() }.joinToString(" · ")
 }
 
+/** Below this a pinch is taken as accidental and the page goes back to its normal size. */
+private const val MIN_KEPT_ZOOM = 1.15f
+
 /**
  * One page that can be pinched and double-tapped. Single-finger drags go to the pager
  * unless the page is zoomed in, when they pan the page instead.
@@ -462,13 +467,16 @@ private fun metaLine(score: Score, shift: Int): String {
 @Composable
 private fun ZoomablePage(
     page: ViewPage,
+    isCurrent: Boolean,
     liveShift: Int,
     keyText: String,
     fitWidth: Boolean,
     onZoomChanged: (Boolean) -> Unit,
     onTap: (Offset, Float) -> Unit,
 ) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // Clipped: a zoomed page must stay inside its own slot, or it spills over the pages
+    // next to it (and they over it) in the pager.
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
@@ -509,6 +517,11 @@ private fun ZoomablePage(
             onZoomChanged(scale > 1.01f)
         }
 
+        // A page left zoomed is shown at its normal size when it is turned to again.
+        LaunchedEffect(isCurrent) {
+            if (!isCurrent && (scale != 1f || offset != Offset.Zero)) setZoom(1f, Offset.Zero)
+        }
+
         val gestures = Modifier
             .pointerInput(page) {
                 detectTapGestures(
@@ -543,6 +556,9 @@ private fun ZoomablePage(
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                         }
                     } while (event.changes.any { it.pressed })
+                    // A pinch that barely zoomed leaves the page a few percent too big, which
+                    // reads as a cut-off page rather than a zoom: put it back.
+                    if (scale > 1f && scale < MIN_KEPT_ZOOM) setZoom(1f, Offset.Zero)
                 }
             }
 
