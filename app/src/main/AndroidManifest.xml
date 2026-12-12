@@ -4,6 +4,9 @@
     <!-- The score library syncs with a GitHub repository. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Opens the system installer for an app update downloaded from GitHub releases. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- Only needed on API <= 28, where saving to shared storage is not scoped. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"

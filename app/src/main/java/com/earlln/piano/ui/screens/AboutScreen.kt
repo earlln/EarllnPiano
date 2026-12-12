@@ -10,17 +10,24 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.earlln.piano.BuildConfig
 import com.earlln.piano.music.ChordLibrary
 import com.earlln.piano.music.ChordQuality
+import com.earlln.piano.update.AppUpdater
+import com.earlln.piano.update.UpdateCheck
+import com.earlln.piano.update.UpdateState
 
 @Composable
 fun AboutScreen(
@@ -49,6 +56,12 @@ fun AboutScreen(
                         "모두 ${ChordLibrary.totalChordCount}개를 건반 그림과 함께 담고 있습니다.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
+            }
+        }
+
+        item {
+            InfoCard(title = "앱 업데이트") {
+                UpdatePanel()
             }
         }
 
@@ -96,6 +109,45 @@ fun AboutScreen(
                 )
             }
         }
+    }
+}
+
+/** The update state in a line or two, with the button that moves it on. */
+@Composable
+private fun UpdatePanel() {
+    val context = LocalContext.current
+    val state = AppUpdater.state
+    val line = when (state) {
+        UpdateState.Idle -> "앱을 켤 때 새 버전이 있는지 확인합니다."
+        UpdateState.Checking -> "확인하는 중…"
+        UpdateState.UpToDate -> "최신 버전입니다 (${BuildConfig.VERSION_NAME})."
+        is UpdateState.Available ->
+            "새 버전 ${state.release.version}이 있습니다 · ${UpdateCheck.sizeLabel(state.release.apk.size)}"
+        is UpdateState.Downloading ->
+            "${state.release.version} 받는 중 · ${UpdateCheck.sizeLabel(state.read)} / ${UpdateCheck.sizeLabel(state.total)}"
+        is UpdateState.Ready -> "${state.release.version}을 다 받았습니다. 설치만 하면 됩니다."
+        is UpdateState.Failed -> state.message
+    }
+    Text(line, style = MaterialTheme.typography.bodyMedium)
+    if (state is UpdateState.Downloading && state.total > 0) {
+        Spacer(Modifier.height(8.dp))
+        LinearProgressIndicator(
+            progress = { state.read.toFloat() / state.total },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+    Spacer(Modifier.height(10.dp))
+    when (state) {
+        is UpdateState.Available -> Button(onClick = { AppUpdater.download(context) }) { Text("업데이트") }
+        is UpdateState.Ready -> Button(onClick = { AppUpdater.install(context) }) { Text("설치") }
+        is UpdateState.Downloading -> OutlinedButton(onClick = AppUpdater::cancelDownload) { Text("취소") }
+        is UpdateState.Failed -> if (state.release != null) {
+            Button(onClick = { AppUpdater.download(context) }) { Text("다시 시도") }
+        } else {
+            OutlinedButton(onClick = { AppUpdater.check(manual = true) }) { Text("다시 확인") }
+        }
+        UpdateState.Checking -> OutlinedButton(onClick = {}, enabled = false) { Text("확인하는 중") }
+        else -> OutlinedButton(onClick = { AppUpdater.check(manual = true) }) { Text("업데이트 확인") }
     }
 }
 

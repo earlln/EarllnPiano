@@ -40,6 +40,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -69,6 +70,7 @@ import com.earlln.piano.ui.screens.HomeScreen
 import com.earlln.piano.ui.screens.ScaleScreen
 import com.earlln.piano.ui.screens.SettingsScreen
 import com.earlln.piano.ui.screens.SheetConverterScreen
+import com.earlln.piano.update.AppUpdater
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -133,6 +135,10 @@ fun PianoCodeApp() {
             },
         )
     }
+
+    // A newer release on GitHub: offered once per launch at most, after any crash report.
+    LaunchedEffect(Unit) { AppUpdater.checkOnLaunch() }
+    if (crash == null) UpdateDialog()
 
     // Everything is reached from the home buttons and left with ←, as in Earlln Sheet Music;
     // settings sit behind ⚙ at the top right of the home screen.
