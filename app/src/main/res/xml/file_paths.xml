@@ -2,5 +2,7 @@
 <paths>
     <cache-path name="shared" path="shared/" />
     <cache-path name="captures" path="captures/" />
+    <!-- Downloaded app updates, handed to the system installer. -->
+    <cache-path name="updates" path="updates/" />
     <external-cache-path name="external_shared" path="shared/" />
 </paths>
