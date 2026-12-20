@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.earlln.piano.music.Chord
 import com.earlln.piano.music.ChordConversion
+import com.earlln.piano.music.ChordParser
 import com.earlln.piano.music.ChordStyle
 import com.earlln.piano.music.ConversionMode
 import com.earlln.piano.music.Key
@@ -116,11 +117,22 @@ data class SheetConverterState(
             it to if (drawn != null) conversion.copy(converted = drawn.chord) else conversion
         }
 
-    /** What the renderer paints: box and the symbol to write in it. */
+    /**
+     * What the renderer paints: box and the symbol to write in it. A chord that would come
+     * out the same as what is printed is left alone, in the page's own type, so fixing one
+     * misprint without changing key touches that one chord and nothing else.
+     */
     val replacements: List<Pair<Rect, String>>
         get() = conversions
-            .filter { (entry, _) -> entry.enabled }
+            .filter { (entry, conversion) -> redraws(entry, conversion) }
             .map { (entry, conversion) -> entry.bounds to drawnSymbol(entry, conversion) }
+
+    /** Whether this chord is painted over: it is on, and the page does not already say it. */
+    fun redraws(entry: SheetEntry, conversion: ChordConversion): Boolean {
+        if (!entry.enabled) return false
+        val printed = ChordParser.parse(entry.rawText) ?: return true
+        return printed.symbol != conversion.converted.symbol
+    }
 
     /**
      * The symbol written back onto the page, in the sheet's own way of writing it.
@@ -132,7 +144,7 @@ data class SheetConverterState(
         ChordStyle.restyle(entry.rawText, entry.original, conversion.converted)
 
     val changedCount: Int
-        get() = conversions.count { (entry, conversion) -> entry.enabled && conversion.changed }
+        get() = conversions.count { (entry, conversion) -> redraws(entry, conversion) }
 
     val correctedCount: Int get() = entries.count { it.corrected }
 
