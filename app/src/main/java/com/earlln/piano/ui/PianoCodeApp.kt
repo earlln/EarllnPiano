@@ -49,6 +49,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import com.earlln.piano.ui.notation.NotationScreen
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
@@ -300,6 +301,16 @@ private fun AppNavHost(
                 onBack = { navController.popBackStack() },
                 onConvertPage = { file, key -> navController.navigate(Routes.converter(file, key)) },
                 onConvertScore = { navController.navigate(Routes.convertScore(entry.arguments?.getString("id").orEmpty())) },
+                onOpenNotation = { navController.navigate(Routes.notation(entry.arguments?.getString("id").orEmpty())) },
+            )
+        }
+        composable(
+            route = Routes.NOTATION,
+            arguments = listOf(navArgument("id") { type = NavType.StringType }),
+        ) { entry ->
+            NotationScreen(
+                scoreId = entry.arguments?.getString("id").orEmpty(),
+                onBack = { navController.popBackStack() },
             )
         }
         composable(

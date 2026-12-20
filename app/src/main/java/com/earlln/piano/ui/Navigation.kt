@@ -47,6 +47,11 @@ object Routes {
 
     fun converterBatchPage(index: Int): String = "converter?batch=$index"
 
+    /** A score's notes, drawn anew, viewed in any key and corrected by hand. */
+    const val NOTATION = "notation/{id}"
+
+    fun notation(id: String): String = "notation/${android.net.Uri.encode(id)}"
+
     /** Converting a whole score to another key. */
     const val CONVERT_SCORE = "convert/{id}"
 

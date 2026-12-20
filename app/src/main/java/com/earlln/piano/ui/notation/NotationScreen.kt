@@ -1,0 +1,555 @@
+package com.earlln.piano.ui.notation
+
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.earlln.piano.library.ScoreLibrary
+import com.earlln.piano.library.ScoreTranspose
+import com.earlln.piano.notation.NotationScore
+import kotlinx.coroutines.launch
+import java.io.File
+
+private val Bar = Color(0xFF202124)
+private val BarText = Color(0xFFEEEEEE)
+
+/**
+ * A score's notes, drawn anew: viewed in any key, and corrected by hand — notes, rests,
+ * accidentals, lengths, words of every verse, chord symbols and key signatures.
+ */
+@Composable
+fun NotationScreen(scoreId: String, onBack: () -> Unit) {
+    val library by ScoreLibrary.state.collectAsState()
+    val score = library.scores.firstOrNull { it.id == scoreId }
+    val vm: NotationViewModel = viewModel(key = "notation-$scoreId")
+    val state by vm.state.collectAsState()
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var shift by remember(scoreId) { mutableIntStateOf(ScoreLibrary.shiftFor(scoreId)) }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var askLeave by remember { mutableStateOf(false) }
+    var askDelete by remember { mutableStateOf(false) }
+    var importError by remember { mutableStateOf<String?>(null) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && score != null) {
+            vm.import(score.id, score.title, uri) { error -> importError = error }
+        }
+    }
+
+    val notationSha = score?.notation?.let { ScoreLibrary.shaOf(it) }
+    LaunchedEffect(score?.notation, notationSha, shift) {
+        score?.notation?.let { vm.load(it, notationSha, shift) }
+    }
+
+    if (score == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("악보를 찾을 수 없습니다.") }
+        return
+    }
+
+    fun leave() {
+        if (state.editing && state.dirty) askLeave = true
+        else if (state.editing) vm.setEditing(false)
+        else onBack()
+    }
+    BackHandler { leave() }
+
+    Column(Modifier.fillMaxSize().background(Color.White)) {
+        Surface(color = Bar, contentColor = BarText) {
+            Row(
+                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { leave() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
+                Column(Modifier.weight(1f)) {
+                    Text(score.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val start = vm.score?.startKey()
+                    val keyLine = when {
+                        start == null -> ""
+                        state.editing -> "고치는 중 · 원래 키 ${start.shortName}"
+                        Math.floorMod(shift, 12) == 0 -> "키 ${start.shortName}"
+                        else -> "키 ${start.shortName} → ${ScoreTranspose.targetKey(start, shift).shortName}"
+                    }
+                    Text(keyLine, style = MaterialTheme.typography.labelMedium, color = Color(0xFFAAAAAA), maxLines = 1)
+                }
+                if (state.editing) {
+                    IconButton(onClick = vm::undo, enabled = state.canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "되돌리기") }
+                    IconButton(onClick = vm::redo, enabled = state.canRedo) { Icon(Icons.AutoMirrored.Filled.Redo, "다시") }
+                    TextButton(onClick = { vm.save(score.id) }, enabled = state.dirty && !state.saving) {
+                        Text(if (state.saving) "저장 중" else "저장", color = if (state.dirty) Color(0xFF8AB4F8) else Color(0xFF777777))
+                    }
+                    TextButton(onClick = { leave() }) { Text("완료", color = BarText) }
+                } else if (vm.score != null) {
+                    TextButton(onClick = { shift = Math.floorMod(shift - 1, 12); ScoreLibrary.setShift(scoreId, shift) }) { Text("−1", color = BarText) }
+                    TextButton(onClick = { shift = Math.floorMod(shift + 1, 12); ScoreLibrary.setShift(scoreId, shift) }) { Text("+1", color = BarText) }
+                    IconButton(onClick = { zoom = (zoom - 0.15f).coerceAtLeast(0.6f) }) { Icon(Icons.Filled.ZoomOut, "작게") }
+                    IconButton(onClick = { zoom = (zoom + 0.15f).coerceAtMost(2f) }) { Icon(Icons.Filled.ZoomIn, "크게") }
+                    IconButton(onClick = { vm.setEditing(true) }) { Icon(Icons.Filled.Edit, "고치기") }
+                }
+                Box {
+                    IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, "더보기") }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        if (!state.editing && Math.floorMod(shift, 12) != 0) {
+                            DropdownMenuItem(text = { Text("원래 키로") }, onClick = {
+                                menuOpen = false; shift = 0; ScoreLibrary.setShift(scoreId, 0)
+                            })
+                        }
+                        DropdownMenuItem(text = { Text("MusicXML 파일로 바꾸기") }, onClick = {
+                            menuOpen = false
+                            picker.launch(arrayOf("application/vnd.recordare.musicxml+xml", "application/vnd.recordare.musicxml", "application/xml", "text/xml", "application/zip", "application/octet-stream"))
+                        })
+                        if (vm.score != null) {
+                            DropdownMenuItem(text = { Text("MusicXML 공유 (MuseScore 등)") }, onClick = {
+                                menuOpen = false
+                                val s = vm.score ?: return@DropdownMenuItem
+                                val shown = if (state.editing || shift == 0) s else s.transposed(shift)
+                                share(context, score.title, shown.toXml())
+                            })
+                            DropdownMenuItem(text = { Text("음표 악보 삭제") }, onClick = { menuOpen = false; askDelete = true })
+                        }
+                    }
+                }
+            }
+        }
+
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                score.notation == null -> NoNotation(
+                    saving = state.saving,
+                    onImport = {
+                        picker.launch(arrayOf("application/vnd.recordare.musicxml+xml", "application/vnd.recordare.musicxml", "application/xml", "text/xml", "application/zip", "application/octet-stream"))
+                    },
+                )
+                state.error != null -> Text(state.error!!, Modifier.align(Alignment.Center).padding(24.dp))
+                state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                else -> NotationWebView(
+                    xml = state.xml,
+                    zoom = zoom,
+                    selection = if (state.editing) state.selection else null,
+                    problems = state.problems,
+                    onTap = { if (state.editing) vm.select(it) },
+                    onError = { },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (state.message != null) {
+                LaunchedEffect(state.message) {
+                    kotlinx.coroutines.delay(2500)
+                    vm.clearMessage()
+                }
+                Surface(
+                    color = Color(0xEE323232),
+                    contentColor = Color.White,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
+                ) { Text(state.message!!, Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) }
+            }
+        }
+
+        if (state.editing && vm.score != null) {
+            HorizontalDivider()
+            EditPanel(vm, state)
+        }
+    }
+
+    if (askLeave) {
+        AlertDialog(
+            onDismissRequest = { askLeave = false },
+            title = { Text("고친 내용을 저장할까요?") },
+            text = { Text("저장하지 않으면 이번에 고친 내용이 사라집니다.") },
+            confirmButton = {
+                Button(onClick = {
+                    askLeave = false
+                    vm.save(score.id) { ok -> if (ok) vm.setEditing(false) }
+                }) { Text("저장") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { askLeave = false; vm.discard(); vm.setEditing(false) }) { Text("버리기") }
+                    TextButton(onClick = { askLeave = false }) { Text("취소") }
+                }
+            },
+        )
+    }
+    if (askDelete) {
+        AlertDialog(
+            onDismissRequest = { askDelete = false },
+            title = { Text("음표 악보를 삭제할까요?") },
+            text = { Text("저장소의 score.musicxml을 지웁니다. 악보 사진(페이지)은 그대로입니다.") },
+            confirmButton = {
+                Button(onClick = {
+                    askDelete = false
+                    scope.launch {
+                        runCatching { ScoreLibrary.deleteNotation(score.id) }
+                            .onSuccess { onBack() }
+                            .onFailure { importError = it.message }
+                    }
+                }) { Text("삭제") }
+            },
+            dismissButton = { TextButton(onClick = { askDelete = false }) { Text("취소") } },
+        )
+    }
+    importError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { importError = null },
+            title = { Text("가져오지 못했습니다") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { importError = null }) { Text("확인") } },
+        )
+    }
+}
+
+@Composable
+private fun NoNotation(saving: Boolean, onImport: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("이 곡에는 아직 음표 악보가 없습니다.", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.padding(6.dp))
+        Text(
+            "악보를 MusicXML(.musicxml / .mxl)로 가져오면 음표·조표·코드·가사까지 원하는 키로 옮겨 보고, " +
+                "잘못 읽힌 곳을 직접 고칠 수 있습니다. MuseScore나 Audiveris 같은 프로그램에서 MusicXML로 내보낸 파일을 쓰면 됩니다.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.padding(10.dp))
+        Button(onClick = onImport, enabled = !saving) { Text(if (saving) "가져오는 중…" else "MusicXML 가져오기") }
+    }
+}
+
+private fun share(context: android.content.Context, title: String, xml: String) {
+    val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+    val safe = title.replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().ifBlank { "score" }
+    val file = File(dir, "$safe.musicxml").apply { writeText(xml) }
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "application/vnd.recordare.musicxml+xml"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(send, "MusicXML 공유"))
+}
+
+// --- The editing panel -------------------------------------------------------------------
+
+@Composable
+private fun EditPanel(vm: NotationViewModel, state: NotationState) {
+    val s = vm.score ?: return
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+            .heightIn(max = 340.dp)
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        if (state.problems.isNotEmpty()) {
+            Text(
+                "박자가 맞지 않는 마디: ${state.problems.joinToString(", ") { "${it + 1}" }} (빨간 오선)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+            Spacer(Modifier.padding(2.dp))
+        }
+        when (val sel = state.selection) {
+            null -> Text(
+                "고칠 음표·가사·코드·조표를 탭하세요. 마디의 빈 곳을 탭하면 코드를 넣거나 조를 바꿀 수 있습니다.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            is NotationTarget.Note -> NotePanel(vm, state, s, sel.id)
+            is NotationTarget.Harmony -> HarmonyPanel(vm, state, s, sel)
+            is NotationTarget.Words -> WordsPanel(vm, state, s, sel)
+            is NotationTarget.KeySignature -> KeyPanel(vm, s, sel.measure)
+            is NotationTarget.Measure -> MeasurePanel(vm, s, sel.measure)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NotePanel(vm: NotationViewModel, state: NotationState, s: NotationScore, id: String) {
+    val note = remember(state.revision, id) { s.note(id) } ?: return
+    val sequence = remember(state.revision) { s.notes() }
+    val index = sequence.indexOfFirst { it.id == id }
+    fun selectNote(i: Int) { sequence.getOrNull(i)?.let { vm.select(NotationTarget.Note(it.id)) } }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { selectNote(index - 1) }, enabled = index > 0) { Icon(Icons.Filled.ChevronLeft, "앞 음표") }
+        Text(
+            "${note.measureIndex + 1}마디 · ${note.pitchLabel} · ${note.durationLabel}",
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        IconButton(onClick = { selectNote(index + 1) }, enabled = index < sequence.lastIndex) { Icon(Icons.Filled.ChevronRight, "다음 음표") }
+    }
+
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (!note.isRest) {
+            OutlinedButton(onClick = { vm.edit { moveStep(id, 1) } }) { Icon(Icons.Filled.KeyboardArrowUp, null); Text("한 칸") }
+            OutlinedButton(onClick = { vm.edit { moveStep(id, -1) } }) { Icon(Icons.Filled.KeyboardArrowDown, null); Text("한 칸") }
+            OutlinedButton(onClick = { vm.edit { moveStep(id, 7) } }) { Text("옥타브↑") }
+            OutlinedButton(onClick = { vm.edit { moveStep(id, -7) } }) { Text("옥타브↓") }
+        }
+    }
+    if (!note.isRest) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(1 to "♯", -1 to "♭", 0 to "♮").forEach { (alter, label) ->
+                FilterChip(selected = note.alter == alter, onClick = { vm.edit { setAlter(id, alter) } }, label = { Text(label) })
+            }
+            FilterChip(selected = false, onClick = { vm.edit { setAlter(id, null) } }, label = { Text("조표대로") })
+        }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val labels = mapOf("whole" to "온", "half" to "2분", "quarter" to "4분", "eighth" to "8분", "16th" to "16분", "32nd" to "32분")
+        NotationScore.TYPES.forEach { type ->
+            FilterChip(selected = note.type == type, onClick = { vm.edit { setDuration(id, type, note.dots) } }, label = { Text(labels[type] ?: type) })
+        }
+        FilterChip(
+            selected = note.dots > 0,
+            onClick = { vm.edit { setDuration(id, note.type ?: "quarter", if (note.dots > 0) 0 else 1) } },
+            label = { Text("점") },
+        )
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilledTonalButton(onClick = { vm.edit { toggleRest(id) } }) { Text(if (note.isRest) "음표로" else "쉼표로") }
+        FilledTonalButton(onClick = { vm.editAndSelect { insertAfter(id)?.let { NotationTarget.Note(it) } } }) { Text("뒤에 음표 추가") }
+        FilledTonalButton(onClick = { vm.editAndSelect { delete(id)?.let { NotationTarget.Note(it) } } }) { Text("삭제") }
+    }
+
+    if (!note.isRest && !note.isChordTone) {
+        Spacer(Modifier.padding(4.dp))
+        LyricEditor(vm, state, s, id, onNext = {
+            // The next note that can carry words: not a rest, not a tone stacked on a chord.
+            sequence.drop(index + 1).firstOrNull { !it.isRest && !it.isChordTone && !it.isGrace }
+                ?.let { vm.select(NotationTarget.Note(it.id)) }
+        })
+        Spacer(Modifier.padding(4.dp))
+        AddChord(vm, note.measureIndex, id)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LyricEditor(vm: NotationViewModel, state: NotationState, s: NotationScore, id: String, onNext: () -> Unit) {
+    val verse = state.verse
+    var text by remember(id, verse, state.revision) { mutableStateOf(s.lyricOf(id, verse)) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.Center) {
+        Text("가사", Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelLarge)
+        (state.verses + (state.verses.max() + 1)).distinct().forEach { v ->
+            FilterChip(
+                selected = v == verse,
+                onClick = { vm.setVerse(v) },
+                label = { Text(if (v > state.verses.max()) "+${v}절" else "${v}절") },
+            )
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            singleLine = true,
+            placeholder = { Text("${verse}절 가사 (비우면 지움)") },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            keyboardActions = KeyboardActions(onNext = {
+                vm.edit { setLyric(id, verse, text) }
+                onNext()
+            }),
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(6.dp))
+        Button(onClick = { vm.edit { setLyric(id, verse, text) }; onNext() }) { Text("적용→") }
+    }
+}
+
+@Composable
+private fun AddChord(vm: NotationViewModel, measure: Int, beforeNoteId: String?) {
+    var text by remember(beforeNoteId, measure) { mutableStateOf("") }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            singleLine = true,
+            placeholder = { Text(if (beforeNoteId != null) "이 음표 위에 코드 추가 (예: D/F#)" else "마디 처음에 코드 추가") },
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(6.dp))
+        OutlinedButton(enabled = text.isNotBlank(), onClick = {
+            vm.editAndSelect {
+                val i = addHarmony(measure, beforeNoteId, text)
+                if (i >= 0) NotationTarget.Harmony(measure, i) else null
+            }
+            text = ""
+        }) { Text("추가") }
+    }
+}
+
+@Composable
+private fun HarmonyPanel(vm: NotationViewModel, state: NotationState, s: NotationScore, sel: NotationTarget.Harmony) {
+    val current = remember(state.revision, sel) {
+        s.harmonies().firstOrNull { it.measureIndex == sel.measure && it.ordinal == sel.ordinal }?.text
+    } ?: return
+    var text by remember(sel, state.revision) { mutableStateOf(current) }
+    Text("${sel.measure + 1}마디 코드", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { vm.edit { setHarmony(sel.measure, sel.ordinal, text) } }),
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(6.dp))
+        Button(onClick = { vm.edit { setHarmony(sel.measure, sel.ordinal, text) } }) { Text("적용") }
+        Spacer(Modifier.width(6.dp))
+        OutlinedButton(onClick = { vm.editAndSelect { deleteHarmony(sel.measure, sel.ordinal); null }; vm.select(null) }) { Text("삭제") }
+    }
+    Text(
+        "예: G, Em7, Dsus4, C/E, F#m7b5. 원래 키(악보에 적힌 키)로 적습니다.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun WordsPanel(vm: NotationViewModel, state: NotationState, s: NotationScore, sel: NotationTarget.Words) {
+    val current = remember(state.revision, sel) {
+        s.words().firstOrNull { it.measureIndex == sel.measure && it.ordinal == sel.ordinal }?.text
+    } ?: return
+    var text by remember(sel, state.revision) { mutableStateOf(current) }
+    Text("${sel.measure + 1}마디 글자", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(6.dp))
+        Button(onClick = { vm.edit { setWords(sel.measure, sel.ordinal, text) } }) { Text("적용") }
+        Spacer(Modifier.width(6.dp))
+        OutlinedButton(onClick = { vm.edit { setWords(sel.measure, sel.ordinal, "") }; vm.select(null) }) { Text("삭제") }
+    }
+    Text(
+        "제목이나 쪽 번호가 악보 글자로 잘못 들어갔다면 삭제하세요.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun KeyPanel(vm: NotationViewModel, s: NotationScore, measure: Int) {
+    val current = s.fifthsAt(measure)
+    Text(
+        if (measure == 0) "조표 고치기" else "${measure + 1}마디부터 바뀌는 조표",
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
+    )
+    Text(
+        "임시표가 붙지 않은 음표는 새 조표를 따릅니다. 조표를 잘못 읽었을 때 바로잡는 용도입니다.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    KeyChips(current) { f -> vm.edit { setKey(measure, f) } }
+    if (measure > 0 && s.hasKeyChange(measure)) {
+        TextButton(onClick = { vm.edit { setKey(measure, null) }; vm.select(null) }) { Text("이 마디의 조 바꿈 없애기") }
+    }
+}
+
+@Composable
+private fun MeasurePanel(vm: NotationViewModel, s: NotationScore, measure: Int) {
+    var showKeys by remember(measure) { mutableStateOf(false) }
+    Text("${measure + 1}마디", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    AddChord(vm, measure, null)
+    if (measure > 0) {
+        TextButton(onClick = { showKeys = !showKeys }) { Text(if (showKeys) "조 바꾸기 닫기" else "이 마디부터 조 바꾸기…") }
+        if (showKeys) KeyChips(s.fifthsAt(measure)) { f -> vm.editAndSelect { setKey(measure, f); NotationTarget.KeySignature(measure) } }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun KeyChips(current: Int, onPick: (Int) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        (-7..7).forEach { f ->
+            val major = NotationScore.keyFor(f)
+            val minor = NotationScore.keyFor(f, minor = true)
+            val sign = when {
+                f > 0 -> "♯$f"
+                f < 0 -> "♭${-f}"
+                else -> "없음"
+            }
+            FilterChip(
+                selected = f == current,
+                onClick = { onPick(f) },
+                label = { Text("$sign ${major.shortName}/${minor.shortName}") },
+            )
+        }
+    }
+}

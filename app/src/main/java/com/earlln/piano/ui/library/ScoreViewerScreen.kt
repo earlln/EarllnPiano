@@ -46,6 +46,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoFilter
@@ -155,6 +156,7 @@ fun ScoreViewerScreen(
     onBack: () -> Unit,
     onConvertPage: (filePath: String, key: String) -> Unit,
     onConvertScore: () -> Unit,
+    onOpenNotation: () -> Unit = {},
 ) {
     val library by ScoreLibrary.state.collectAsState()
     val score = library.scores.firstOrNull { it.id == scoreId }
@@ -315,6 +317,11 @@ fun ScoreViewerScreen(
                     Box {
                         ToolButton(icon = Icons.Filled.MoreVert, label = "더보기", onClick = { menuOpen = true })
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text(if (score.hasNotation) "음표 악보 (음표까지 조옮김·고치기)" else "음표 악보 만들기 (MusicXML)") },
+                                leadingIcon = { Icon(Icons.Filled.MusicNote, contentDescription = null) },
+                                onClick = { menuOpen = false; onOpenNotation() },
+                            )
                             DropdownMenuItem(
                                 text = { Text("곡 정보 수정") },
                                 leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },

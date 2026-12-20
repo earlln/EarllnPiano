@@ -111,4 +111,19 @@ class LibraryTest {
         assertEquals(listOf("scores/song/original/01.jpg", "scores/song/original/02.jpg"), song.originals.map { it.path })
         assertTrue(!library[1].hasOriginal)
     }
+
+    @Test
+    fun `a score's notes file is found beside its pages`() {
+        val scores = LibraryIndex.build(
+            listOf(
+                "scores/a/01.jpg", "scores/a/score.musicxml", "scores/a/other.mxl",
+                "scores/b/01.jpg", "scores/b/read.mxl",
+                "scores/c/01.jpg", "scores/c/original/score.musicxml",
+            ),
+        ) { null }
+        assertEquals("scores/a/score.musicxml", scores[0].notation)
+        assertEquals("scores/b/read.mxl", scores[1].notation)
+        assertEquals(null, scores[2].notation)
+        assertTrue(!scores[2].hasNotation)
+    }
 }

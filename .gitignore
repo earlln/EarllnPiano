@@ -13,3 +13,6 @@ local.properties
 !debug.keystore
 *.jks
 release/
+
+# Kotlin compiler session files
+.kotlin/

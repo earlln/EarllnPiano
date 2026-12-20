@@ -399,6 +399,42 @@ object ScoreLibrary {
             } }
         }
 
+    /**
+     * Saves a score's notes as `score.musicxml` beside its pages. Another notes file the
+     * folder had (an imported `.mxl`, say) goes, so the score has one set of notes.
+     */
+    suspend fun saveNotation(folder: String, xml: String, message: String) = withContext(Dispatchers.IO) {
+        lock.withLock { guard {
+            pullLocked()
+            if (!hasFolder(folder)) {
+                throw SyncException(SyncException.Kind.MISSING, "저장소에 없는 악보입니다. (다른 기기에서 삭제되었을 수 있음)")
+            }
+            val target = "scores/$folder/${LibraryIndex.NOTATION_FILE}"
+            val others = topLevel(folder).filter { it != target && isNotationFile(it) }.map { deleteItem(it) }
+            writeFiles(
+                folder,
+                listOf(NewFile(LibraryIndex.NOTATION_FILE, xml.toByteArray(Charsets.UTF_8))),
+                "$message: $folder",
+                onProgress = { _, _ -> },
+                extra = others,
+            )
+        } }
+    }
+
+    /** Takes a score's notes file away; its pages stay. */
+    suspend fun deleteNotation(folder: String) = withContext(Dispatchers.IO) {
+        lock.withLock { guard {
+            pullLocked()
+            val items = topLevel(folder).filter { isNotationFile(it) }.map { deleteItem(it) }
+            if (items.isEmpty()) return@guard
+            commitTree(GitHubApi(requireConfig()), items, "음표 악보 삭제: $folder")
+            pullLocked()
+        } }
+    }
+
+    private fun isNotationFile(path: String): Boolean =
+        path.endsWith(".musicxml", ignoreCase = true) || path.endsWith(".mxl", ignoreCase = true)
+
     /** Puts a converted score back as it was before its first conversion. */
     suspend fun restoreOriginal(folder: String) = withContext(Dispatchers.IO) {
         lock.withLock { guard {
