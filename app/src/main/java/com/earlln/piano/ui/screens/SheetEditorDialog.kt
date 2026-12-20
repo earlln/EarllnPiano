@@ -84,6 +84,8 @@ fun SheetEditorDialog(
     startWithConverted: Boolean,
     markingColor: Int,
     entries: List<SheetEntry>,
+    /** The chip over each box, by entry id: what the sheet says and what will be drawn. */
+    labels: Map<String, String>,
     missed: List<MissedCandidate>,
     selectedIds: Set<String>,
     selectedMissed: String?,
@@ -426,7 +428,7 @@ fun SheetEditorDialog(
                     entries.forEach { entry ->
                         label(
                             entry.bounds,
-                            entry.original.symbol,
+                            labels[entry.id] ?: entry.original.symbol,
                             when {
                                 entry.id in selectedIds -> 0xFF1565C0.toInt()
                                 !entry.enabled -> 0xFF757575.toInt()

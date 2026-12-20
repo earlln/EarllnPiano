@@ -223,6 +223,10 @@ fun SheetConverterScreen(
             startWithConverted = showResult && state.resultBitmap != null,
             markingColor = state.markingColor.argb,
             entries = state.entries,
+            labels = state.conversions.associate { (entry, conversion) ->
+                val drawn = state.drawnSymbol(entry, conversion)
+                entry.id to if (drawn == entry.original.symbol) drawn else "${entry.original.symbol} → $drawn"
+            },
             missed = state.openMissed,
             selectedIds = state.selectedIds,
             selectedMissed = state.selectedMissed,
