@@ -250,8 +250,10 @@ fun SheetConverterScreen(
             originalText = named?.rawText ?: (target as? PickerTarget.Spot)?.readAs,
             suggestion = named?.original,
             transpose = viewModel::transposeForPage,
+            untranspose = viewModel::originalForPage,
             onDismiss = viewModel::cancelPicker,
-            onPick = viewModel::applyChord,
+            onPickRead = { viewModel.applyChord(it) },
+            onPickDrawn = viewModel::applyDrawnChord,
         )
     }
 

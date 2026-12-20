@@ -68,7 +68,19 @@ data class SheetEntry(
     val enabled: Boolean = true,
     val corrected: Boolean = false,
     val origin: EntryOrigin = EntryOrigin.RECOGNISED,
+    /** A chord picked by hand to be drawn exactly as chosen, for the keys it was picked in. */
+    val drawn: DrawnChord? = null,
 )
+
+/**
+ * The chord the user chose to see on the converted page, and the conversion it was chosen
+ * for. Under any other keys or mode it no longer applies and [SheetEntry.original], worked
+ * out from it, is converted the ordinary way instead.
+ */
+data class DrawnChord(val chord: Chord, val source: Key, val target: Key, val mode: ConversionMode) {
+    fun appliesTo(source: Key, target: Key, mode: ConversionMode) =
+        this.source == source && this.target == target && this.mode == mode
+}
 
 data class SheetConverterState(
     val stage: ConverterStage = ConverterStage.EMPTY,
@@ -99,7 +111,9 @@ data class SheetConverterState(
     /** Every chord and where it lands, recomputed from the entries on every change. */
     val conversions: List<Pair<SheetEntry, ChordConversion>>
         get() = entries.map {
-            it to Transposer.convert(it.original, sourceKey, targetKey, mode)
+            val conversion = Transposer.convert(it.original, sourceKey, targetKey, mode)
+            val drawn = it.drawn?.takeIf { d -> d.appliesTo(sourceKey, targetKey, mode) }
+            it to if (drawn != null) conversion.copy(converted = drawn.chord) else conversion
         }
 
     /** What the renderer paints: box and the symbol to write in it. */
@@ -508,7 +522,7 @@ class SheetConverterViewModel(application: Application) : AndroidViewModel(appli
      * the same way a correct reading would have. A spot with no reading becomes one straight
      * away — enabled, counted, and converted like every chord the reader found itself.
      */
-    fun applyChord(original: Chord) {
+    fun applyChord(original: Chord, drawn: DrawnChord? = null) {
         when (val target = _state.value.pickerTarget) {
             null -> return
 
@@ -521,6 +535,7 @@ class SheetConverterViewModel(application: Application) : AndroidViewModel(appli
                     confidence = 1f,
                     corrected = true,
                     origin = EntryOrigin.MANUAL,
+                    drawn = drawn,
                 )
                 // The pink flag under it goes on its own: openMissed drops any candidate
                 // an entry covers, so the spot turns into a chord box the moment this lands.
@@ -539,7 +554,7 @@ class SheetConverterViewModel(application: Application) : AndroidViewModel(appli
                 it.copy(
                     entries = it.entries.map { entry ->
                         if (entry.id in target.ids) {
-                            entry.copy(original = original, corrected = true, enabled = true)
+                            entry.copy(original = original, corrected = true, enabled = true, drawn = drawn)
                         } else {
                             entry
                         }
@@ -550,6 +565,22 @@ class SheetConverterViewModel(application: Application) : AndroidViewModel(appli
                 )
             }
         }
+    }
+
+    /**
+     * Puts [chord] on the converted page exactly as chosen. The chord the sheet would have
+     * to say for that is worked out backwards and kept as the reading, so the key guess and
+     * a later change of key still have something sensible to go on.
+     */
+    fun applyDrawnChord(chord: Chord) {
+        val current = _state.value
+        val original = Transposer.convert(chord, current.targetKey, current.sourceKey, current.mode).converted
+        applyChord(original, DrawnChord(chord, current.sourceKey, current.targetKey, current.mode))
+    }
+
+    /** The chord this page would have to say for [chord] to be drawn: [transposeForPage] backwards. */
+    fun originalForPage(chord: Chord): Chord = _state.value.let { current ->
+        Transposer.convert(chord, current.targetKey, current.sourceKey, current.mode).converted
     }
 
     /** Where a chord printed on this page lands under the current settings. */
