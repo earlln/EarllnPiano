@@ -1,0 +1,4 @@
+verovio-toolkit-wasm.js is Verovio 6.4.1, the npm package "verovio", included unmodified.
+Verovio is licensed under the GNU Lesser General Public License v3.0 (LGPL-3.0-only).
+Source code: https://github.com/rism-digital/verovio
+License text: https://www.gnu.org/licenses/lgpl-3.0.txt

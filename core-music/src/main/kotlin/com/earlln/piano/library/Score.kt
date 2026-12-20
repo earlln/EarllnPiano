@@ -41,8 +41,15 @@ data class Score(
      * Sheet Music lists only a folder's own files, so it ignores these.
      */
     val originals: List<ScorePage> = emptyList(),
+    /**
+     * Path of the score written out as notes (`score.musicxml`), read from the pages or
+     * imported, which can be corrected by hand and moved to any key. Null when there is none.
+     */
+    val notation: String? = null,
 ) {
     val hasOriginal: Boolean get() = originals.isNotEmpty()
+
+    val hasNotation: Boolean get() = notation != null
 
     /** The title to show: meta.json's, or the folder name when it has none. */
     val title: String get() = meta.title.ifBlank { id }

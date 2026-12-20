@@ -1,0 +1,243 @@
+package com.earlln.piano.ui.notation
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.earlln.piano.library.ScoreLibrary
+import com.earlln.piano.notation.NotationHistory
+import com.earlln.piano.notation.NotationScore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class NotationState(
+    val loading: Boolean = true,
+    val error: String? = null,
+    /** What to draw now: the score in the key being viewed, or as written while editing. */
+    val xml: String = "",
+    val editing: Boolean = false,
+    val selection: NotationTarget? = null,
+    val verse: Int = 1,
+    val verses: List<Int> = listOf(1),
+    val problems: List<Int> = emptyList(),
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+    /** Edits not yet saved to the repository. */
+    val dirty: Boolean = false,
+    val saving: Boolean = false,
+    val message: String? = null,
+    /** Bumped on every change, so the screen re-reads the score's details. */
+    val revision: Int = 0,
+)
+
+/**
+ * A score's notes: viewed in any key, corrected by hand in the key it is written in, and
+ * saved back beside its pages. Edits stay on this screen until saved; undo goes back
+ * through every change since the score was opened.
+ */
+class NotationViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val _state = MutableStateFlow(NotationState())
+    val state: StateFlow<NotationState> = _state.asStateFlow()
+
+    /** The score as written (never transposed): what is edited and saved. */
+    var score: NotationScore? = null
+        private set
+    private var history: NotationHistory? = null
+    private var savedXml: String? = null
+    private var shift = 0
+    private var loadedPath: String? = null
+    private var loadedSha: String? = null
+    /** The next version of the file seen is the one just saved from here: keep editing it. */
+    private var adoptNextSha = false
+
+    /**
+     * Opens [path] from the repository at version [sha]. The same version is not opened twice,
+     * and the version this screen itself just saved does not interrupt the editing.
+     */
+    fun load(path: String, sha: String?, shift: Int) {
+        if (path == loadedPath && (sha == loadedSha || adoptNextSha)) {
+            if (adoptNextSha && sha != loadedSha) {
+                loadedSha = sha
+                adoptNextSha = false
+            }
+            setShift(shift)
+            return
+        }
+        loadedPath = path
+        loadedSha = sha
+        adoptNextSha = false
+        this.shift = shift
+        _state.value = NotationState()
+        viewModelScope.launch {
+            try {
+                val loaded = withContext(Dispatchers.IO) {
+                    val bytes = ScoreLibrary.file(path).readBytes()
+                    NotationScore.fromBytes(bytes).also { it.ensureIds() }
+                }
+                open(loaded, saved = true)
+            } catch (e: Exception) {
+                loadedPath = null
+                _state.update { it.copy(loading = false, error = e.message ?: "악보를 열지 못했습니다.") }
+            }
+        }
+    }
+
+    /**
+     * Reads a MusicXML file the person picked and saves it as the score's notes. Returns
+     * through [onDone] with null on success, or what went wrong.
+     */
+    fun import(folder: String, title: String, uri: Uri, onDone: (String?) -> Unit) {
+        val context = getApplication<Application>()
+        _state.update { it.copy(saving = true) }
+        viewModelScope.launch {
+            val error = try {
+                val xml = withContext(Dispatchers.IO) {
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("파일을 열 수 없습니다.")
+                    val read = NotationScore.fromBytes(bytes)
+                    if (read.notes().isEmpty()) throw IllegalStateException("악보에서 음표를 찾지 못했습니다.")
+                    read.ensureIds()
+                    if (read.title().isBlank() && title.isNotBlank()) read.setTitle(title)
+                    read.toXml()
+                }
+                ScoreLibrary.saveNotation(folder, xml, "음표 악보 가져오기")
+                loadedPath = null
+                null
+            } catch (e: Exception) {
+                e.message ?: "가져오지 못했습니다."
+            }
+            _state.update { it.copy(saving = false) }
+            onDone(error)
+        }
+    }
+
+    private fun open(loaded: NotationScore, saved: Boolean) {
+        score = loaded
+        val xml = loaded.toXml()
+        history = NotationHistory(xml)
+        if (saved) savedXml = xml
+        refresh(keepSelection = false)
+    }
+
+    fun setShift(value: Int) {
+        if (value == shift) return
+        shift = value
+        refresh(keepSelection = true)
+    }
+
+    fun setEditing(on: Boolean) {
+        _state.update { it.copy(editing = on, selection = null) }
+        refresh(keepSelection = false)
+    }
+
+    fun select(target: NotationTarget?) {
+        val s = score ?: return
+        // A key signature drawn at the start of a line belongs to the change it repeats.
+        val resolved = if (target is NotationTarget.KeySignature) {
+            NotationTarget.KeySignature((target.measure downTo 0).firstOrNull { it == 0 || s.hasKeyChange(it) } ?: 0)
+        } else {
+            target
+        }
+        _state.update { it.copy(selection = resolved) }
+    }
+
+    fun setVerse(verse: Int) = _state.update { it.copy(verse = verse.coerceAtLeast(1)) }
+
+    fun clearMessage() = _state.update { it.copy(message = null) }
+
+    /** Applies a change to the score as written; a failure is shown and changes nothing. */
+    fun edit(change: NotationScore.() -> Unit) {
+        val s = score ?: return
+        val before = s.toXml()
+        try {
+            s.change()
+        } catch (e: IllegalArgumentException) {
+            score = NotationScore.parse(before)
+            _state.update { it.copy(message = e.message) }
+            return
+        }
+        history?.push(s.toXml())
+        refresh(keepSelection = true)
+    }
+
+    /** Like [edit], for a change that picks what to select next (a new or neighbouring note). */
+    fun editAndSelect(change: NotationScore.() -> NotationTarget?) {
+        var next: NotationTarget? = null
+        edit { next = change() }
+        if (next != null) _state.update { it.copy(selection = next) }
+    }
+
+    fun undo() {
+        val xml = history?.undo() ?: return
+        score = NotationScore.parse(xml)
+        refresh(keepSelection = true)
+    }
+
+    fun redo() {
+        val xml = history?.redo() ?: return
+        score = NotationScore.parse(xml)
+        refresh(keepSelection = true)
+    }
+
+    fun save(folder: String, onDone: (Boolean) -> Unit = {}) {
+        val s = score ?: return
+        val xml = s.toXml()
+        _state.update { it.copy(saving = true) }
+        viewModelScope.launch {
+            try {
+                adoptNextSha = true
+                ScoreLibrary.saveNotation(folder, xml, "음표 악보 수정")
+                savedXml = xml
+                _state.update { it.copy(saving = false, dirty = false, message = "저장했습니다.") }
+                onDone(true)
+            } catch (e: Exception) {
+                adoptNextSha = false
+                _state.update { it.copy(saving = false, message = "저장 실패: ${e.message}") }
+                onDone(false)
+            }
+        }
+    }
+
+    /** Throws away unsaved edits. */
+    fun discard() {
+        val xml = savedXml ?: return
+        open(NotationScore.parse(xml), saved = true)
+    }
+
+    private fun refresh(keepSelection: Boolean) {
+        val s = score ?: return
+        val editing = _state.value.editing
+        val shown = if (editing || Math.floorMod(shift, 12) == 0) s else s.transposed(shift)
+        val selection = _state.value.selection?.takeIf { keepSelection && stillThere(s, it) }
+        val verses = s.verses()
+        _state.update {
+            it.copy(
+                loading = false,
+                error = null,
+                xml = shown.displayXml(),
+                selection = selection,
+                verses = verses,
+                verse = it.verse.coerceAtMost(maxOf(verses.max(), it.verse)),
+                problems = if (editing) s.measureLengthProblems() else emptyList(),
+                canUndo = history?.canUndo == true,
+                canRedo = history?.canRedo == true,
+                dirty = savedXml != null && s.toXml() != savedXml,
+                revision = it.revision + 1,
+            )
+        }
+    }
+
+    private fun stillThere(s: NotationScore, target: NotationTarget): Boolean = when (target) {
+        is NotationTarget.Note -> s.note(target.id) != null
+        is NotationTarget.Harmony -> s.harmonies().any { it.measureIndex == target.measure && it.ordinal == target.ordinal }
+        is NotationTarget.Words -> s.words().any { it.measureIndex == target.measure && it.ordinal == target.ordinal }
+        is NotationTarget.KeySignature -> target.measure < s.measureCount
+        is NotationTarget.Measure -> target.measure < s.measureCount
+    }
+}

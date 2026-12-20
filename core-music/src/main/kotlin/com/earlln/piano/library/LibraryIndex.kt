@@ -17,6 +17,10 @@ object LibraryIndex {
     const val ORIGINAL_DIR = "original"
     private val IMAGE = Regex("\\.(jpe?g|png|webp|gif|avif)$", RegexOption.IGNORE_CASE)
     private val PDF = Regex("\\.pdf$", RegexOption.IGNORE_CASE)
+    private val NOTATION = Regex("\\.(musicxml|mxl)$", RegexOption.IGNORE_CASE)
+
+    /** The file name a score's notes are saved under, beside its pages. */
+    const val NOTATION_FILE = "score.musicxml"
 
     fun isPage(path: String): Boolean = IMAGE.containsMatchIn(path) || PDF.containsMatchIn(path)
 
@@ -58,7 +62,9 @@ object LibraryIndex {
                     else -> null
                 }
             }
-            Score(folder, meta ?: ScoreMeta(), pages, kept)
+            val notation = (files.firstOrNull { it == NOTATION_FILE } ?: files.firstOrNull { NOTATION.containsMatchIn(it) })
+                ?.let { "scores/$folder/$it" }
+            Score(folder, meta ?: ScoreMeta(), pages, kept, notation)
         }
     }
 

@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<style>
+  html, body { margin: 0; padding: 0; background: #fff; -webkit-tap-highlight-color: transparent; }
+  #score { padding: 8px 0 48px; }
+  #score svg { display: block; margin: 0 auto; }
+  #status { font: 15px sans-serif; color: #666; text-align: center; padding: 40px 16px; }
+  /* What is selected, and the measures whose notes do not add up. */
+  g.ep-selected, g.ep-selected * { fill: #1565C0 !important; stroke: #1565C0 !important; color: #1565C0 !important; }
+  g.ep-problem > g.staff > path { stroke: #E53935 !important; }
+</style>
+<script src="verovio-toolkit-wasm.js"></script>
+</head>
+<body>
+<div id="status">악보를 준비하는 중…</div>
+<div id="score"></div>
+<script>
+// The page the app draws scores in. The app calls EP.render(...) and EP.select(...); taps
+// go back through window.Notation.onTap(json). Nothing here leaves the device.
+(function () {
+  var tk = null, pending = null, last = null;
+  var host = window.Notation || { onReady: function () {}, onRendered: function () {}, onTap: function () {}, onError: function () {} };
+
+  verovio.module.onRuntimeInitialized = function () {
+    tk = new verovio.toolkit();
+    document.getElementById('status').textContent = '';
+    host.onReady();
+    if (pending) { var p = pending; pending = null; EP.render(p.xml, p.opts); }
+  };
+
+  function closestG(el, cls) {
+    while (el && el.nodeType === 1) {
+      if (el.tagName.toLowerCase() === 'g' && el.classList.contains(cls)) return el;
+      el = el.parentNode;
+    }
+    return null;
+  }
+
+  function ordinalIn(measure, el, cls) {
+    var all = measure ? measure.querySelectorAll('g.' + cls) : [];
+    for (var i = 0; i < all.length; i++) if (all[i] === el) return i;
+    return 0;
+  }
+
+  /** The first drawn element of class [cls] whose box, grown by [pad] pixels, holds the point. */
+  function within(x, y, cls, pad) {
+    var all = document.querySelectorAll('g.' + cls);
+    for (var i = 0; i < all.length; i++) {
+      var r = all[i].getBoundingClientRect();
+      if (x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad) return all[i];
+    }
+    return null;
+  }
+
+  /** The note nearest to a tap that hit nothing, if one is close enough. */
+  function nearestNote(x, y) {
+    var best = null, bestD = 40 * 40;
+    var notes = document.querySelectorAll('g.note');
+    for (var i = 0; i < notes.length; i++) {
+      var r = notes[i].getBoundingClientRect();
+      var cx = Math.max(r.left, Math.min(x, r.right)), cy = Math.max(r.top, Math.min(y, r.bottom));
+      var d = (cx - x) * (cx - x) + (cy - y) * (cy - y);
+      if (d < bestD) { bestD = d; best = notes[i]; }
+    }
+    return best;
+  }
+
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    var measure = closestG(t, 'measure');
+    var mId = measure ? measure.getAttribute('data-id') : null;
+    var hit;
+    if ((hit = closestG(t, 'note'))) return send({ kind: 'note', id: hit.getAttribute('data-id') });
+    if ((hit = closestG(t, 'harm'))) return send({ kind: 'harm', measure: mId, ordinal: ordinalIn(measure, hit, 'harm') });
+    if ((hit = closestG(t, 'dir'))) return send({ kind: 'dir', measure: mId, ordinal: ordinalIn(measure, hit, 'dir') });
+    if ((hit = closestG(t, 'keySig'))) return send({ kind: 'keySig', measure: mId });
+    // A tap between the signs of a key signature, or just beside a chord, still counts.
+    var around = within(e.clientX, e.clientY, 'keySig', 10) || within(e.clientX, e.clientY, 'harm', 10) || within(e.clientX, e.clientY, 'dir', 6);
+    if (around) {
+      var m = closestG(around, 'measure'), id = m ? m.getAttribute('data-id') : null;
+      var cls = around.classList.contains('keySig') ? 'keySig' : around.classList.contains('harm') ? 'harm' : 'dir';
+      if (cls === 'keySig') return send({ kind: 'keySig', measure: id });
+      return send({ kind: cls, measure: id, ordinal: ordinalIn(m, around, cls) });
+    }
+    var near = nearestNote(e.clientX, e.clientY);
+    if (near) return send({ kind: 'note', id: near.getAttribute('data-id') });
+    if (mId) return send({ kind: 'measure', measure: mId });
+    send({ kind: 'none' });
+  });
+
+  function send(o) { host.onTap(JSON.stringify(o)); }
+
+  window.EP = {
+    /** Draws [xml] about [opts.width] CSS pixels wide at [opts.zoom] (1 = normal). */
+    render: function (xml, opts) {
+      if (!tk) { pending = { xml: xml, opts: opts }; return; }
+      try {
+        var zoom = opts.zoom || 1, width = Math.max(240, opts.width || window.innerWidth);
+        var scale = Math.round(40 * zoom);
+        tk.setOptions({
+          pageWidth: Math.round(width * 100 / scale), pageHeight: 60000, adjustPageHeight: true,
+          scale: scale, breaks: 'auto', footer: 'none', header: 'auto', svgHtml5: true,
+          pageMarginLeft: 40, pageMarginRight: 40, pageMarginTop: 40, pageMarginBottom: 40,
+          lyricSize: 4.5, harmFont: 'Times', spacingSystem: 14
+        });
+        if (!tk.loadData(xml)) throw new Error('load');
+        var out = '';
+        for (var p = 1; p <= tk.getPageCount(); p++) out += tk.renderToSVG(p);
+        var keep = window.scrollY;
+        document.getElementById('score').innerHTML = out;
+        document.getElementById('status').textContent = '';
+        last = opts;
+        EP.problems(opts.problems || []);
+        if (opts.selection) EP.select(opts.selection, false);
+        if (opts.keepScroll) window.scrollTo(0, keep);
+        host.onRendered(tk.getPageCount());
+      } catch (err) {
+        document.getElementById('score').innerHTML = '';
+        document.getElementById('status').textContent = '악보를 그리지 못했습니다.';
+        host.onError(String(err));
+      }
+    },
+
+    /** Marks what is selected: {kind:'note', id} | {kind:'harm'|'dir', measure, ordinal} | {kind:'keySig', measure}. */
+    select: function (sel, reveal) {
+      var old = document.querySelectorAll('g.ep-selected');
+      for (var i = 0; i < old.length; i++) old[i].classList.remove('ep-selected');
+      if (!sel) return;
+      var el = null;
+      if (sel.kind === 'note') {
+        el = document.querySelector('g.note[data-id="' + sel.id + '"]');
+      } else {
+        var m = document.querySelector('g.measure[data-id="' + sel.measure + '"]');
+        if (m && sel.kind === 'keySig') el = m.querySelector('g.keySig');
+        else if (m) el = m.querySelectorAll('g.' + sel.kind)[sel.ordinal || 0] || null;
+      }
+      if (!el) return;
+      el.classList.add('ep-selected');
+      if (reveal !== false) {
+        var r = el.getBoundingClientRect();
+        if (r.top < 60 || r.bottom > window.innerHeight - 60) window.scrollBy({ top: r.top - window.innerHeight / 3, behavior: 'smooth' });
+      }
+    },
+
+    /** Outlines the measures whose notes do not add up (ids such as "m3"). */
+    problems: function (ids) {
+      var old = document.querySelectorAll('g.ep-problem');
+      for (var i = 0; i < old.length; i++) old[i].classList.remove('ep-problem');
+      for (var j = 0; j < ids.length; j++) {
+        var m = document.querySelector('g.measure[data-id="' + ids[j] + '"]');
+        if (m) m.classList.add('ep-problem');
+      }
+    }
+  };
+})();
+</script>
+</body>
+</html>
