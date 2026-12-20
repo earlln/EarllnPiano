@@ -99,6 +99,8 @@ fun SheetEditorDialog(
     onClearSelection: () -> Unit,
     onApply: () -> Unit,
     onClose: () -> Unit,
+    /** The apply button's words, when it does something other than redraw the page. */
+    applyText: String? = null,
 ) {
     val originalImage = remember(original) { original.asImageBitmap() }
     val convertedImage = remember(converted) { converted?.asImageBitmap() }
@@ -221,7 +223,7 @@ fun SheetEditorDialog(
             ) {
                 Icon(Icons.Filled.AutoFixHigh, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("고친 대로 악보에 ${changedCount}개 바꿔 그리기")
+                Text(applyText ?: "고친 대로 악보에 ${changedCount}개 바꿔 그리기")
             }
 
             if (converted != null) {

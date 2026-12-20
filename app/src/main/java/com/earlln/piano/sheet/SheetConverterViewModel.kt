@@ -99,6 +99,8 @@ data class SheetConverterState(
     val mode: ConversionMode = ConversionMode.TRANSPOSE,
     val keyWasDetected: Boolean = false,
     val markConverted: Boolean = true,
+    /** Fixing a chord or two of a library page in place, not converting it. */
+    val fixOnly: Boolean = false,
     val markingColor: MarkingColor = MarkingColor.VIOLET,
     val editorOpen: Boolean = false,
     /** What the chord picker will write to, and null when it is not open. */
@@ -275,75 +277,117 @@ class SheetConverterViewModel(application: Application) : AndroidViewModel(appli
 
     fun loadImage(uri: Uri, presetKey: Key? = null) {
         if (uri.scheme != "file") openedFile = null
-        viewModelScope.launch {
+        viewModelScope.launch { readPage(uri, presetKey) }
+    }
+
+    /** Reads [uri] and its chords into a fresh state; the work behind [loadImage]. */
+    private suspend fun readPage(uri: Uri, presetKey: Key?) {
+        _state.update {
+            it.copy(
+                stage = ConverterStage.ANALYZING,
+                resultBitmap = null,
+                entries = emptyList(),
+                missed = emptyList(),
+                selectedIds = emptySet(),
+                hiddenMissed = emptySet(),
+                selectedMissed = null,
+                editorOpen = false,
+                pickerTarget = null,
+                message = null,
+            )
+        }
+        val context = getApplication<Application>()
+        val bitmap = withContext(Dispatchers.IO) { ImageIo.loadBitmap(context, uri) }
+        if (bitmap == null) {
+            _state.update {
+                it.copy(stage = ConverterStage.EMPTY, message = "이미지를 열 수 없습니다.")
+            }
+            return
+        }
+
+        val scan = try {
+            recognizer.recognize(bitmap)
+        } catch (error: Exception) {
             _state.update {
                 it.copy(
-                    stage = ConverterStage.ANALYZING,
-                    resultBitmap = null,
-                    entries = emptyList(),
-                    missed = emptyList(),
-                    selectedIds = emptySet(),
-                    hiddenMissed = emptySet(),
-                    selectedMissed = null,
-                    editorOpen = false,
-                    pickerTarget = null,
-                    message = null,
-                )
-            }
-            val context = getApplication<Application>()
-            val bitmap = withContext(Dispatchers.IO) { ImageIo.loadBitmap(context, uri) }
-            if (bitmap == null) {
-                _state.update {
-                    it.copy(stage = ConverterStage.EMPTY, message = "이미지를 열 수 없습니다.")
-                }
-                return@launch
-            }
-
-            val scan = try {
-                recognizer.recognize(bitmap)
-            } catch (error: Exception) {
-                _state.update {
-                    it.copy(
-                        stage = ConverterStage.READY,
-                        sourceBitmap = bitmap,
-                        message = "글자 인식에 실패했습니다: ${error.message ?: "알 수 없는 오류"}",
-                    )
-                }
-                return@launch
-            }
-
-            val entries = scan.chords.map {
-                SheetEntry(
-                    id = it.id,
-                    bounds = it.bounds,
-                    original = it.chord,
-                    rawText = it.rawText,
-                    confidence = it.confidence,
-                )
-            }
-            val detectedKey = Transposer.detectKey(entries.map { it.original })
-            val marking = withContext(Dispatchers.Default) {
-                SheetRenderer.pickMarkingColor(bitmap, entries.map { it.bounds })
-            }
-
-            _state.update { current ->
-                current.copy(
                     stage = ConverterStage.READY,
                     sourceBitmap = bitmap,
-                    entries = entries,
-                    missed = scan.missed,
-                    sourceKey = presetKey ?: detectedKey ?: current.sourceKey,
-                    keyWasDetected = presetKey == null && detectedKey != null,
-                    markingColor = marking,
-                    message = if (entries.isEmpty()) {
-                        "코드를 찾지 못했습니다. 코드 심볼이 또렷하게 보이는 사진으로 다시 시도해 보세요."
+                    message = "글자 인식에 실패했습니다: ${error.message ?: "알 수 없는 오류"}",
+                )
+            }
+            return
+        }
+
+        val entries = scan.chords.map {
+            SheetEntry(
+                id = it.id,
+                bounds = it.bounds,
+                original = it.chord,
+                rawText = it.rawText,
+                confidence = it.confidence,
+            )
+        }
+        val detectedKey = Transposer.detectKey(entries.map { it.original })
+        val marking = withContext(Dispatchers.Default) {
+            SheetRenderer.pickMarkingColor(bitmap, entries.map { it.bounds })
+        }
+
+        _state.update { current ->
+            current.copy(
+                stage = ConverterStage.READY,
+                sourceBitmap = bitmap,
+                entries = entries,
+                missed = scan.missed,
+                sourceKey = presetKey ?: detectedKey ?: current.sourceKey,
+                keyWasDetected = presetKey == null && detectedKey != null,
+                markingColor = marking,
+                message = if (entries.isEmpty()) {
+                    "코드를 찾지 못했습니다. 코드 심볼이 또렷하게 보이는 사진으로 다시 시도해 보세요."
+                } else {
+                    null
+                },
+            )
+        }
+    }
+
+    /**
+     * Opens a library page for fixing a chord or two where it stands: no change of key, the
+     * page's own ink, no banner, and the editor open straight away.
+     */
+    fun openForFix(file: java.io.File, keyText: String?) {
+        openedFile = null
+        viewModelScope.launch {
+            readPage(Uri.fromFile(file), com.earlln.piano.library.Score.keyOf(keyText.orEmpty()))
+            _state.update {
+                it.copy(
+                    targetKey = it.sourceKey,
+                    mode = ConversionMode.TRANSPOSE,
+                    markConverted = false,
+                    fixOnly = true,
+                    editorOpen = it.sourceBitmap != null,
+                    // In place of the converter's advice: here no chords just means pointing at them.
+                    message = if (it.sourceBitmap != null && it.entries.isEmpty()) {
+                        "코드를 찾지 못했습니다. 고칠 자리를 꾹 눌러 코드를 넣어 주세요."
                     } else {
-                        null
+                        it.message
                     },
                 )
             }
         }
     }
+
+    /** The page with only the changed chords redrawn, in its own ink and with no banner. */
+    suspend fun renderFixed(): Bitmap? {
+        val current = _state.value
+        val source = current.sourceBitmap ?: return null
+        val replacements = current.replacements.map { (bounds, symbol) -> ChordReplacement(bounds, symbol) }
+        return withContext(Dispatchers.Default) {
+            SheetRenderer.render(source = source, replacements = replacements, banner = null, highlightInk = null)
+        }
+    }
+
+    /** Leaves fixing: closes the editor and forgets the page. */
+    fun endFix() = _state.update { SheetConverterState() }
 
     // --- settings -----------------------------------------------------------
 
