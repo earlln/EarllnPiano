@@ -38,12 +38,12 @@ import com.earlln.piano.music.ChordQuality
 import com.earlln.piano.music.Note
 
 /**
- * Asks what the sheet already says at the spot the user marked.
+ * Picks the chord to draw at the spot the user marked, exactly as it will appear.
  *
- * The chord to write is not the one to ask about: the page is in front of the reader in the
- * old key, so they can see `C♯m7` printed there, while working out that it becomes `Bm7` is
- * the app's job and the whole reason to use it. So the picker takes the printed chord and
- * shows where it lands, and [transpose] turns the answer into what gets drawn.
+ * Correcting a page is easiest in the terms of the result: the user sees `C` where a `B`
+ * belongs and picks `B`. Each row also says, in grey, what the sheet would have to read
+ * for that, so a reader working from the printed page can still find their way. The
+ * button at the top keeps the old shortcut: put in what was read, converted as usual.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -51,16 +51,20 @@ fun ChordPickerSheet(
     originalText: String?,
     suggestion: Chord?,
     transpose: (Chord) -> Chord,
+    untranspose: (Chord) -> Chord,
     onDismiss: () -> Unit,
-    onPick: (Chord) -> Unit,
+    onPickRead: (Chord) -> Unit,
+    onPickDrawn: (Chord) -> Unit,
 ) {
-    var root by remember { mutableStateOf(suggestion?.root ?: Note(0, 0)) }
+    // Start from what would be drawn now, so the right chord is usually one tap away.
+    val start = suggestion?.let(transpose)
+    var root by remember { mutableStateOf(start?.root ?: Note(0, 0)) }
     var family by remember {
-        mutableStateOf(suggestion?.quality?.family ?: ChordFamily.MAJOR)
+        mutableStateOf(start?.quality?.family ?: ChordFamily.MAJOR)
     }
     // Slash chords are ordinary on a lead sheet — A/C#, E/G# — and without this the picker
-    // could not express one at all, so a spot read as A/C# had no right answer to choose.
-    var bass by remember { mutableStateOf(suggestion?.bass) }
+    // could not express one at all.
+    var bass by remember { mutableStateOf(start?.bass) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -68,16 +72,16 @@ fun ChordPickerSheet(
     ) {
         Column(Modifier.padding(bottom = 24.dp)) {
             Text(
-                "악보에 원래 적힌 코드",
+                "악보에 그릴 코드",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 24.dp),
             )
             Text(
                 if (originalText != null) {
-                    "악보에서 읽은 글자: $originalText · 고르면 바뀐 코드가 자동으로 들어갑니다"
+                    "악보에서 읽은 글자: $originalText · 아래에서 고른 코드가 그대로 그려집니다"
                 } else {
-                    "바뀐 코드는 자동으로 계산해 넣습니다"
+                    "아래에서 고른 코드가 그대로 그려집니다"
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -87,13 +91,13 @@ fun ChordPickerSheet(
             if (suggestion != null) {
                 Spacer(Modifier.height(10.dp))
                 Button(
-                    onClick = { onPick(suggestion) },
+                    onClick = { onPickRead(suggestion) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 24.dp),
                 ) {
                     Text(
-                        "${suggestion.prettySymbol} → ${transpose(suggestion).prettySymbol} 넣기",
+                        "읽은 대로 넣기: ${suggestion.prettySymbol} → ${transpose(suggestion).prettySymbol}",
                     )
                 }
             }
@@ -170,34 +174,30 @@ fun ChordPickerSheet(
             LazyColumn(Modifier.heightIn(max = 280.dp)) {
                 items(ChordQuality.byFamily(family), key = { it.id }) { quality ->
                     val chord = Chord(root, quality, bass)
-                    val converted = transpose(chord)
+                    val printed = untranspose(chord)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onPick(chord) }
+                            .clickable { onPickDrawn(chord) }
                             .padding(horizontal = 24.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            chord.prettySymbol,
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.width(96.dp),
-                        )
-                        Text(
-                            "→",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                converted.prettySymbol,
+                                chord.prettySymbol,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             Text(
                                 quality.koreanName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (printed.symbol != chord.symbol) {
+                            Text(
+                                "원래 키 ${printed.prettySymbol}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
