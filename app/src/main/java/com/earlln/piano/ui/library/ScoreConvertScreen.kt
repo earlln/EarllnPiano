@@ -274,7 +274,14 @@ fun ScoreConvertScreen(
                 scope.launch {
                     try {
                         val meta = ConvertSession.convertedMeta(current, title)
-                        val files = ConvertSession.files(current) + ScoreLibrary.NewFile("meta.json", ScoreLibrary.metaJson(meta))
+                        // The notes come along unchanged: shown beside the new pages, they follow their key.
+                        val notes = score.notation?.let { path ->
+                            runCatching {
+                                val xml = com.earlln.piano.notation.NotationScore.fromBytes(ScoreLibrary.file(path).readBytes()).toXml()
+                                ScoreLibrary.NewFile(LibraryIndex.NOTATION_FILE, xml.toByteArray(Charsets.UTF_8))
+                            }.getOrNull()
+                        }
+                        val files = ConvertSession.files(current) + ScoreLibrary.NewFile("meta.json", ScoreLibrary.metaJson(meta)) + listOfNotNull(notes)
                         ScoreLibrary.addScore(folder, files) { i, n -> saving = "저장소에 올리는 중… ($i/$n)" }
                         ConvertSession.clear()
                         saving = null

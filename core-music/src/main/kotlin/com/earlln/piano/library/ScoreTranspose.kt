@@ -17,6 +17,15 @@ object ScoreTranspose {
     data class Line(val original: String, val moved: String)
 
     /** The key [key] moves to by [shift] semitones, spelled like a real key signature. */
+    /**
+     * How far to move a score's notes, written in [written], so they show the same key as its
+     * pages do in the viewer: the pages' key [pageKey] moved by the viewer's [shift]. Keys
+     * with the same signature (G and Em) count as the same. Without a page key, [shift] alone.
+     */
+    fun notationShift(written: Key, pageKey: Key?, shift: Int): Int =
+        if (pageKey == null) Math.floorMod(shift, 12)
+        else Math.floorMod((pageKey.fifths - written.fifths) * 7 + shift, 12)
+
     fun targetKey(key: Key, shift: Int): Key {
         val pc = Math.floorMod(key.tonic.pitchClass + shift, 12)
         // Of two spellings (C# / Db) take the one with fewer sharps or flats; F# wins its tie.

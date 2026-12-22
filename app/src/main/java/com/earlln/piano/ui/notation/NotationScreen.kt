@@ -129,9 +129,13 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
     }
 
     val notationSha = score?.notation?.let { ScoreLibrary.shaOf(it) }
-    LaunchedEffect(score?.notation, notationSha, shift) {
-        score?.notation?.let { vm.load(it, notationSha, shift) }
+    // The notes show the key the pages show in the viewer: the pages' own key (which a chord
+    // conversion changes) moved by the shared shift.
+    LaunchedEffect(score?.notation, notationSha, shift, score?.meta?.key) {
+        score?.notation?.let { vm.load(it, notationSha, shift, score.keyOrNull) }
     }
+    @Suppress("UNUSED_VARIABLE") val revision = state.revision // re-read noteShift on every change
+    val noteShift = vm.noteShift
 
     if (score == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("악보를 찾을 수 없습니다.") }
@@ -158,8 +162,8 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
                     val keyLine = when {
                         start == null -> ""
                         state.editing -> "고치는 중 · 원래 키 ${start.shortName}"
-                        Math.floorMod(shift, 12) == 0 -> "키 ${start.shortName}"
-                        else -> "키 ${start.shortName} → ${ScoreTranspose.targetKey(start, shift).shortName}"
+                        Math.floorMod(noteShift, 12) == 0 -> "키 ${start.shortName}"
+                        else -> "키 ${start.shortName} → ${ScoreTranspose.targetKey(start, noteShift).shortName}"
                     }
                     Text(keyLine, style = MaterialTheme.typography.labelMedium, color = Color(0xFFAAAAAA), maxLines = 1)
                 }
@@ -193,7 +197,7 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
                             DropdownMenuItem(text = { Text("MusicXML 공유 (MuseScore 등)") }, onClick = {
                                 menuOpen = false
                                 val s = vm.score ?: return@DropdownMenuItem
-                                val shown = if (state.editing || shift == 0) s else s.transposed(shift)
+                                val shown = if (state.editing || noteShift == 0) s else s.transposed(noteShift)
                                 share(context, score.title, shown.toXml())
                             })
                             DropdownMenuItem(text = { Text("음표 악보 삭제") }, onClick = { menuOpen = false; askDelete = true })
