@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.earlln.piano.library.ScoreLibrary
+import com.earlln.piano.library.ScoreTranspose
+import com.earlln.piano.music.Key
 import com.earlln.piano.notation.NotationHistory
 import com.earlln.piano.notation.NotationScore
 import kotlinx.coroutines.Dispatchers
@@ -50,7 +52,9 @@ class NotationViewModel(application: Application) : AndroidViewModel(application
         private set
     private var history: NotationHistory? = null
     private var savedXml: String? = null
-    private var shift = 0
+    /** The viewer's shift, and the key the score's pages are in (null: unknown). */
+    private var viewShift = 0
+    private var pageKey: Key? = null
     private var loadedPath: String? = null
     private var loadedSha: String? = null
     /** The next version of the file seen is the one just saved from here: keep editing it. */
@@ -60,19 +64,21 @@ class NotationViewModel(application: Application) : AndroidViewModel(application
      * Opens [path] from the repository at version [sha]. The same version is not opened twice,
      * and the version this screen itself just saved does not interrupt the editing.
      */
-    fun load(path: String, sha: String?, shift: Int) {
+    fun load(path: String, sha: String?, shift: Int, pageKey: Key?) {
+        val keyChanged = pageKey != this.pageKey
+        this.pageKey = pageKey
         if (path == loadedPath && (sha == loadedSha || adoptNextSha)) {
             if (adoptNextSha && sha != loadedSha) {
                 loadedSha = sha
                 adoptNextSha = false
             }
-            setShift(shift)
+            if (keyChanged && shift == viewShift) refresh(keepSelection = true) else setShift(shift)
             return
         }
+        viewShift = shift
         loadedPath = path
         loadedSha = sha
         adoptNextSha = false
-        this.shift = shift
         _state.value = NotationState()
         viewModelScope.launch {
             try {
@@ -125,11 +131,16 @@ class NotationViewModel(application: Application) : AndroidViewModel(application
         refresh(keepSelection = false)
     }
 
+    /** The viewer's shift: the notes show the pages' key moved by it. */
     fun setShift(value: Int) {
-        if (value == shift) return
-        shift = value
+        if (value == viewShift) return
+        viewShift = value
         refresh(keepSelection = true)
     }
+
+    /** How far the notes are moved from the key they are written in, to match the pages. */
+    val noteShift: Int
+        get() = score?.let { ScoreTranspose.notationShift(it.startKey(), pageKey, viewShift) } ?: Math.floorMod(viewShift, 12)
 
     fun setEditing(on: Boolean) {
         _state.update { it.copy(editing = on, selection = null) }
@@ -213,7 +224,8 @@ class NotationViewModel(application: Application) : AndroidViewModel(application
     private fun refresh(keepSelection: Boolean) {
         val s = score ?: return
         val editing = _state.value.editing
-        val shown = if (editing || Math.floorMod(shift, 12) == 0) s else s.transposed(shift)
+        val move = noteShift
+        val shown = if (editing || move == 0) s else s.transposed(move)
         val selection = _state.value.selection?.takeIf { keepSelection && stillThere(s, it) }
         val verses = s.verses()
         _state.update {
