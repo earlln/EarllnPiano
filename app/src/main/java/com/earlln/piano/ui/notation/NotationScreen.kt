@@ -34,6 +34,9 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
@@ -53,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -65,11 +69,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.earlln.piano.library.ScoreLibrary
 import com.earlln.piano.library.ScoreTranspose
@@ -98,6 +105,22 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
     var askLeave by remember { mutableStateOf(false) }
     var askDelete by remember { mutableStateOf(false) }
     var importError by remember { mutableStateOf<String?>(null) }
+
+    // Playing the score: from the measure tapped (or the beginning), at a tempo of one's own.
+    val page = remember(scoreId) { NotationPage() }
+    var playback by remember(scoreId) { mutableStateOf(PlaybackState()) }
+    var startMeasure by remember(scoreId) { mutableStateOf<Int?>(null) }
+    val player = remember(scoreId) { NotationPlayer(context.applicationContext, page, scope) { playback = it } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(player, lifecycle) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) player.pause() }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            player.release()
+        }
+    }
+    LaunchedEffect(state.editing) { if (state.editing) player.stop() }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && score != null) {
@@ -152,7 +175,7 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
                     TextButton(onClick = { shift = Math.floorMod(shift + 1, 12); ScoreLibrary.setShift(scoreId, shift) }) { Text("+1", color = BarText) }
                     IconButton(onClick = { zoom = (zoom - 0.15f).coerceAtLeast(0.6f) }) { Icon(Icons.Filled.ZoomOut, "작게") }
                     IconButton(onClick = { zoom = (zoom + 0.15f).coerceAtMost(2f) }) { Icon(Icons.Filled.ZoomIn, "크게") }
-                    IconButton(onClick = { vm.setEditing(true) }) { Icon(Icons.Filled.Edit, "고치기") }
+                    IconButton(onClick = { player.stop(); vm.setEditing(true) }) { Icon(Icons.Filled.Edit, "고치기") }
                 }
                 Box {
                     IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, "더보기") }
@@ -195,9 +218,26 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
                     zoom = zoom,
                     selection = if (state.editing) state.selection else null,
                     problems = state.problems,
-                    onTap = { if (state.editing) vm.select(it) },
+                    onTap = { target ->
+                        if (state.editing) {
+                            vm.select(target)
+                        } else {
+                            // Outside editing, a tap picks where playing starts.
+                            val m = measureOf(vm.score, target)
+                            if (m != null) {
+                                startMeasure = if (m == startMeasure) null else m
+                                if (playback.playing || playback.paused) {
+                                    player.stop()
+                                    player.play(startMeasure)
+                                }
+                            }
+                        }
+                    },
                     onError = { },
                     modifier = Modifier.fillMaxSize(),
+                    page = page,
+                    startMeasure = if (state.editing) null else startMeasure,
+                    onRendered = { player.invalidate() },
                 )
             }
             if (state.message != null) {
@@ -217,6 +257,17 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
         if (state.editing && vm.score != null) {
             HorizontalDivider()
             EditPanel(vm, state)
+        } else if (vm.score != null && score.notation != null && state.error == null && !state.loading) {
+            HorizontalDivider()
+            PlayBar(
+                playback = playback,
+                startMeasure = startMeasure,
+                onPlay = { player.play(startMeasure) },
+                onPause = player::pause,
+                onStop = player::stop,
+                onTempo = player::setTempo,
+                onFromStart = { startMeasure = null },
+            )
         }
     }
 
@@ -264,6 +315,70 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
             text = { Text(message) },
             confirmButton = { TextButton(onClick = { importError = null }) { Text("확인") } },
         )
+    }
+}
+
+/** The measure a tap on the drawn score landed in (0-based), if any. */
+private fun measureOf(score: NotationScore?, target: NotationTarget?): Int? = when (target) {
+    null -> null
+    is NotationTarget.Note -> score?.note(target.id)?.measureIndex
+    is NotationTarget.Harmony -> target.measure
+    is NotationTarget.Words -> target.measure
+    is NotationTarget.KeySignature -> target.measure
+    is NotationTarget.Measure -> target.measure
+}
+
+/** Play, pause and stop; the tempo; and where playing starts. */
+@Composable
+private fun PlayBar(
+    playback: PlaybackState,
+    startMeasure: Int?,
+    onPlay: () -> Unit,
+    onPause: () -> Unit,
+    onStop: () -> Unit,
+    onTempo: (Int?) -> Unit,
+    onFromStart: () -> Unit,
+) {
+    val bpm = playback.bpm ?: playback.baseBpm
+    fun change(by: Int) {
+        val now = bpm ?: 120
+        val next = (now + by).coerceIn(30, 240)
+        onTempo(if (next == playback.baseBpm) null else next)
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+            .navigationBarsPadding()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (playback.playing) {
+                IconButton(onClick = onPause) { Icon(Icons.Filled.Pause, "일시정지") }
+            } else {
+                IconButton(onClick = onPlay) { Icon(Icons.Filled.PlayArrow, if (playback.paused) "이어서 재생" else "재생") }
+            }
+            IconButton(onClick = onStop, enabled = playback.playing || playback.paused) { Icon(Icons.Filled.Stop, "정지") }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { change(-5) }) { Text("−5") }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(if (bpm != null) "♩=$bpm" else "♩=악보대로", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                if (playback.bpm != null && playback.baseBpm != null) {
+                    Text("원래 ${playback.baseBpm}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            TextButton(onClick = { change(5) }) { Text("+5") }
+            if (playback.bpm != null) TextButton(onClick = { onTempo(null) }) { Text("원래대로") }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                playback.error ?: if (startMeasure == null) "처음부터 재생 · 마디를 탭하면 거기서부터" else "${startMeasure + 1}마디부터 재생 (파란 오선)",
+                Modifier.weight(1f).padding(horizontal = 8.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (playback.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (startMeasure != null) TextButton(onClick = onFromStart) { Text("처음부터") }
+        }
     }
 }
 

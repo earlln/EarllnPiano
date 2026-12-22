@@ -11,6 +11,9 @@
   /* What is selected, and the measures whose notes do not add up. */
   g.ep-selected, g.ep-selected * { fill: #1565C0 !important; stroke: #1565C0 !important; color: #1565C0 !important; }
   g.ep-problem > g.staff > path { stroke: #E53935 !important; }
+  /* Where playing starts, and the notes sounding now. */
+  g.ep-start > g.staff > path { stroke: #1E88E5 !important; }
+  g.ep-playing, g.ep-playing * { fill: #E65100 !important; stroke: #E65100 !important; }
 </style>
 <script src="verovio-toolkit-wasm.js"></script>
 </head>
@@ -19,9 +22,11 @@
 <div id="score"></div>
 <script>
 // The page the app draws scores in. The app calls EP.render(...) and EP.select(...); taps
-// go back through window.Notation.onTap(json). Nothing here leaves the device.
+// go back through window.Notation.onTap(json). For playing, EP.sound(...) gives the app a
+// MIDI file of what is drawn and EP.playAt(ms) marks the notes sounding. Nothing here
+// leaves the device.
 (function () {
-  var tk = null, pending = null, last = null;
+  var tk = null, pending = null, last = null, playing = [], timemap = null;
   var host = window.Notation || { onReady: function () {}, onRendered: function () {}, onTap: function () {}, onError: function () {} };
 
   verovio.module.onRuntimeInitialized = function () {
@@ -113,7 +118,10 @@
         document.getElementById('score').innerHTML = out;
         document.getElementById('status').textContent = '';
         last = opts;
+        timemap = null;
+        playing = [];
         EP.problems(opts.problems || []);
+        EP.markStart(opts.start || null);
         if (opts.selection) EP.select(opts.selection, false);
         if (opts.keepScroll) window.scrollTo(0, keep);
         host.onRendered(tk.getPageCount());
@@ -143,6 +151,62 @@
         var r = el.getBoundingClientRect();
         if (r.top < 60 || r.bottom > window.innerHeight - 60) window.scrollBy({ top: r.top - window.innerHeight / 3, behavior: 'smooth' });
       }
+    },
+
+    /**
+     * The sound of what is drawn, repeats played out, with every tempo times [adjust]:
+     * {midi: base64 MIDI file, base: the score's first tempo (quarter notes a minute),
+     * total: length in ms, start: when measure [startMeasure] (an id such as "m3") is
+     * first reached, in ms}. Null if nothing is drawn.
+     */
+    sound: function (adjust, startMeasure) {
+      if (!tk || !last) return null;
+      tk.setOptions({ midiTempoAdjustment: adjust || 1 });
+      var midi = tk.renderToMIDI();
+      timemap = tk.renderToTimemap({ includeMeasures: true });
+      var first = timemap.length ? timemap[0] : {}, end = timemap.length ? timemap[timemap.length - 1] : {};
+      var start = 0;
+      if (startMeasure) {
+        for (var i = 0; i < timemap.length; i++) {
+          var m = timemap[i].measureOn;
+          if (m && (m === startMeasure || m.indexOf(startMeasure + '-rend') === 0)) { start = timemap[i].tstamp; break; }
+        }
+      }
+      return { midi: midi, base: (first.tempo || 120) / (adjust || 1), total: end.tstamp || 0, start: start };
+    },
+
+    /** Marks the notes sounding [ms] into the sound last made, keeping them in view; -1 clears. */
+    playAt: function (ms, follow) {
+      var ids = [];
+      if (ms >= 0 && tk) {
+        var at = tk.getElementsAtTime(Math.round(ms)) || {};
+        ids = (at.notes || []).map(function (id) { return id.replace(/-rend\d+$/, ''); });
+      }
+      var key = ids.join(' ');
+      if (key === playing.join(' ')) return;
+      for (var i = 0; i < playing.length; i++) {
+        var o = document.querySelector('g.note[data-id="' + playing[i] + '"]');
+        if (o) o.classList.remove('ep-playing');
+      }
+      playing = ids;
+      var shown = null;
+      for (var j = 0; j < ids.length; j++) {
+        var n = document.querySelector('g.note[data-id="' + ids[j] + '"]');
+        if (n) { n.classList.add('ep-playing'); shown = shown || n; }
+      }
+      if (shown && follow !== false) {
+        var r = shown.getBoundingClientRect();
+        if (r.top < 40 || r.bottom > window.innerHeight - 40) window.scrollBy({ top: r.top - window.innerHeight / 3, behavior: 'smooth' });
+      }
+    },
+
+    /** Marks the measure playing starts from (an id such as "m3"), or none. */
+    markStart: function (id) {
+      var old = document.querySelectorAll('g.ep-start');
+      for (var i = 0; i < old.length; i++) old[i].classList.remove('ep-start');
+      if (!id) return;
+      var m = document.querySelector('g.measure[data-id="' + id + '"]');
+      if (m) m.classList.add('ep-start');
     },
 
     /** Outlines the measures whose notes do not add up (ids such as "m3"). */

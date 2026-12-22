@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -101,6 +102,7 @@ fun LibraryScreen(
     val selected = remember { mutableStateListOf<String>() }
     LaunchedEffect(Unit) { BatchRequest.openPicking = false }
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
     var keyFilter by rememberSaveable { mutableStateOf("") }
 
@@ -175,6 +177,9 @@ fun LibraryScreen(
                     selecting = !selecting
                     if (!selecting) selected.clear()
                 }) { Text(if (selecting) "선택 끝" else "선택") }
+                IconButton(onClick = { shareTitles(context, state.scores) }, enabled = state.scores.isNotEmpty()) {
+                    Icon(Icons.Filled.Share, contentDescription = "제목 목록 공유 (CSV)")
+                }
                 if (state.syncing) {
                     CircularProgressIndicator(Modifier.size(28.dp).padding(2.dp), strokeWidth = 3.dp)
                 } else {
@@ -388,4 +393,19 @@ private fun Thumbnail(score: Score) {
             Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize())
         }
     }
+}
+
+/** Sends every score's title as a CSV file (opens in Excel or Google Sheets). */
+private fun shareTitles(context: android.content.Context, scores: List<Score>) {
+    val dir = java.io.File(context.cacheDir, "shared").apply { mkdirs() }
+    val stamp = SimpleDateFormat("yyyyMMdd", Locale.KOREA).format(Date())
+    val file = java.io.File(dir, "악보목록_$stamp.csv").apply { writeText(com.earlln.piano.library.ScoreList.titlesCsv(scores)) }
+    val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type = "text/csv"
+        putExtra(android.content.Intent.EXTRA_STREAM, uri)
+        putExtra(android.content.Intent.EXTRA_SUBJECT, "악보 목록 (${scores.size}곡)")
+        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(android.content.Intent.createChooser(send, "악보 목록 공유"))
 }
