@@ -53,6 +53,25 @@ sealed interface NotationTarget {
 }
 
 /**
+ * A handle on the drawing page, for what the screen asks of it beyond drawing: making the
+ * sound of the score and marking what plays. Calls made before the page is up do nothing.
+ */
+class NotationPage {
+    internal var view: WebView? = null
+    internal var ready = false
+
+    /** Runs [js] in the page; [result] gets its value as JSON ("null" if none, or no page). */
+    fun run(js: String, result: ((String) -> Unit)? = null) {
+        val v = view
+        if (v == null || !ready) {
+            result?.invoke("null")
+            return
+        }
+        v.evaluateJavascript(js) { result?.invoke(it ?: "null") }
+    }
+}
+
+/**
  * A score drawn by Verovio inside a WebView, from the page bundled in the app's assets; it
  * works offline. [xml] is drawn about the view's width at [zoom]; [selection] is coloured;
  * the measures in [problems] are outlined; taps come back through [onTap] (null: nothing).
@@ -68,7 +87,11 @@ fun NotationWebView(
     onError: (String) -> Unit,
     modifier: Modifier = Modifier,
     keepScroll: Boolean = true,
+    page: NotationPage? = null,
+    startMeasure: Int? = null,
+    onRendered: () -> Unit = {},
 ) {
+    val rendered by rememberUpdatedState(onRendered)
     val tap by rememberUpdatedState(onTap)
     val error by rememberUpdatedState(onError)
     var ready by remember { mutableStateOf(false) }
@@ -76,6 +99,7 @@ fun NotationWebView(
     bridge.readyListener = { ready = true }
     bridge.tapListener = { tap(NotationTarget.parse(it)) }
     bridge.errorListener = { error(it) }
+    bridge.renderedListener = { rendered() }
     var webView by remember { mutableStateOf<WebView?>(null) }
 
     AndroidView(
@@ -93,12 +117,15 @@ fun NotationWebView(
                 addJavascriptInterface(bridge, "Notation")
                 loadUrl("file:///android_asset/notation/notation.html")
                 webView = this
+                page?.view = this
             }
         },
     )
 
     DisposableEffect(Unit) {
         onDispose {
+            page?.view = null
+            page?.ready = false
             webView?.removeJavascriptInterface("Notation")
             webView?.destroy()
             webView = null
@@ -106,10 +133,12 @@ fun NotationWebView(
     }
 
     // Drawing again only when what is drawn changes; selection alone is just recoloured.
+    LaunchedEffect(ready) { page?.ready = ready }
     LaunchedEffect(ready, xml, zoom, problems) {
         val view = webView ?: return@LaunchedEffect
         if (!ready) return@LaunchedEffect
         val opts = JSONObject()
+            .put("start", startMeasure?.let { "m$it" } ?: JSONObject.NULL)
             .put("zoom", zoom.toDouble())
             .put("keepScroll", keepScroll)
             .put("problems", JSONArray(problems.map { "m$it" }))
@@ -121,6 +150,11 @@ fun NotationWebView(
         if (!ready) return@LaunchedEffect
         view.evaluateJavascript("EP.select(${selection?.toJson() ?: "null"}, true)", null)
     }
+    LaunchedEffect(ready, startMeasure) {
+        val view = webView ?: return@LaunchedEffect
+        if (!ready) return@LaunchedEffect
+        view.evaluateJavascript("EP.markStart(${startMeasure?.let { JSONObject.quote("m$it") } ?: "null"})", null)
+    }
 }
 
 /** What the drawing page calls back; JavaScript calls arrive off the main thread. */
@@ -129,6 +163,7 @@ class NotationBridge {
     var readyListener: () -> Unit = {}
     var tapListener: (String) -> Unit = {}
     var errorListener: (String) -> Unit = {}
+    var renderedListener: () -> Unit = {}
 
     @JavascriptInterface
     fun onReady() {
@@ -136,7 +171,9 @@ class NotationBridge {
     }
 
     @JavascriptInterface
-    fun onRendered(pages: Int) = Unit
+    fun onRendered(pages: Int) {
+        main.post { renderedListener() }
+    }
 
     @JavascriptInterface
     fun onTap(json: String) {
