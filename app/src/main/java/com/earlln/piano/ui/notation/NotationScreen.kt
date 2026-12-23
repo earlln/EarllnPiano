@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,7 +46,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.OutlinedIconToggleButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -112,6 +114,8 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
     var playback by remember(scoreId) { mutableStateOf(PlaybackState()) }
     var startMeasure by remember(scoreId) { mutableStateOf<Int?>(null) }
     val player = remember(scoreId) { NotationPlayer(context.applicationContext, page, scope) { playback = it } }
+    // Start from what the player starts with (the metronome as it was left last time).
+    LaunchedEffect(player) { playback = player.state }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(player, lifecycle) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) player.pause() }
@@ -366,7 +370,17 @@ private fun PlayBar(
                 IconButton(onClick = onPlay) { Icon(Icons.Filled.PlayArrow, if (playback.paused) "이어서 재생" else "재생") }
             }
             IconButton(onClick = onStop, enabled = playback.playing || playback.paused) { Icon(Icons.Filled.Stop, "정지") }
-            FilledTonalIconToggleButton(checked = playback.metronome, onCheckedChange = onMetronome) {
+            // On: filled in the main colour; off: only the outline of the icon, greyed.
+            OutlinedIconToggleButton(
+                checked = playback.metronome,
+                onCheckedChange = onMetronome,
+                colors = IconButtonDefaults.outlinedIconToggleButtonColors(
+                    contentColor = MaterialTheme.colorScheme.outline,
+                    checkedContainerColor = MaterialTheme.colorScheme.primary,
+                    checkedContentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                border = if (playback.metronome) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
                 Icon(MetronomeIcon, if (playback.metronome) "메트로놈 끄기" else "메트로놈 켜기")
             }
             Spacer(Modifier.weight(1f))
@@ -382,7 +396,8 @@ private fun PlayBar(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                playback.error ?: if (startMeasure == null) "처음부터 재생 · 마디를 탭하면 거기서부터" else "${startMeasure + 1}마디부터 재생 (파란 오선)",
+                playback.error ?: ((if (playback.metronome) "메트로놈 켬 · " else "") +
+                    if (startMeasure == null) "처음부터 재생 · 마디를 탭하면 거기서부터" else "${startMeasure + 1}마디부터 재생 (파란 오선)"),
                 Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.labelMedium,
                 color = if (playback.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
