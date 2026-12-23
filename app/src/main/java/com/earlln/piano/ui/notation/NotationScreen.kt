@@ -45,6 +45,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -270,6 +271,7 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
                 onPause = player::pause,
                 onStop = player::stop,
                 onTempo = player::setTempo,
+                onMetronome = player::setMetronome,
                 onFromStart = { startMeasure = null },
             )
         }
@@ -341,6 +343,7 @@ private fun PlayBar(
     onPause: () -> Unit,
     onStop: () -> Unit,
     onTempo: (Int?) -> Unit,
+    onMetronome: (Boolean) -> Unit,
     onFromStart: () -> Unit,
 ) {
     val bpm = playback.bpm ?: playback.baseBpm
@@ -363,6 +366,9 @@ private fun PlayBar(
                 IconButton(onClick = onPlay) { Icon(Icons.Filled.PlayArrow, if (playback.paused) "이어서 재생" else "재생") }
             }
             IconButton(onClick = onStop, enabled = playback.playing || playback.paused) { Icon(Icons.Filled.Stop, "정지") }
+            FilledTonalIconToggleButton(checked = playback.metronome, onCheckedChange = onMetronome) {
+                Icon(MetronomeIcon, if (playback.metronome) "메트로놈 끄기" else "메트로놈 켜기")
+            }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { change(-5) }) { Text("−5") }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
