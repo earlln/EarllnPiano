@@ -91,11 +91,8 @@ fun ChordRow(
                 height = 74.dp,
                 // Note names do not fit at this size, which is why the rows never had them,
                 // but the finger numbers do — and the names are in the line above anyway.
-                // The hand is left to the big keyboard on the chord's own page: at row size
-                // it only cost height.
                 showLabels = false,
                 showFingers = prefs.showFingers,
-                showHand = false,
                 minOctaves = 2,
                 modifier = if (prefs.swipeToInvert) {
                     Modifier.swipeInversions(chord.positionCount, inversion) { inversion = it }

@@ -11,10 +11,6 @@ import androidx.core.content.edit
 data class KeyboardPrefs(
     /** The circled finger number on each key. */
     val showFingers: Boolean = true,
-    /** The hand silhouette reaching for those keys. */
-    val showHand: Boolean = true,
-    /** How solid that silhouette is. Low enough and the keys read straight through it. */
-    val handOpacity: Float = 0.55f,
     /** Note names written on the keys, where the picture is big enough to hold them. */
     val showNoteNames: Boolean = true,
     /** Dragging a keyboard sideways walks the inversions. */
@@ -44,8 +40,6 @@ object KeyboardSettings {
         val defaults = KeyboardPrefs()
         prefs = KeyboardPrefs(
             showFingers = store.getBoolean("showFingers", defaults.showFingers),
-            showHand = store.getBoolean("showHand", defaults.showHand),
-            handOpacity = store.getFloat("handOpacity", defaults.handOpacity),
             showNoteNames = store.getBoolean("showNoteNames", defaults.showNoteNames),
             swipeToInvert = store.getBoolean("swipeToInvert", defaults.swipeToInvert),
         )
@@ -56,8 +50,10 @@ object KeyboardSettings {
         prefs = next
         store?.edit {
             putBoolean("showFingers", next.showFingers)
-            putBoolean("showHand", next.showHand)
-            putFloat("handOpacity", next.handOpacity)
+            // Gone with the hand drawing; cleared so old installs do not carry them.
+            remove("showHand")
+            remove("handOpacity")
+            remove("handInList")
             putBoolean("showNoteNames", next.showNoteNames)
             putBoolean("swipeToInvert", next.swipeToInvert)
         }
