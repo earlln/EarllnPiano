@@ -98,6 +98,86 @@
 
   function send(o) { host.onTap(JSON.stringify(o)); }
 
+
+  /* --- The metronome ------------------------------------------------------------------ */
+
+  /** The time signature of every measure (by id, such as "m3"), from the drawn score. */
+  function meters() {
+    var doc = new DOMParser().parseFromString(tk.getMEI(), 'application/xml');
+    var all = doc.getElementsByTagName('*'), cur = { count: 4, unit: 4 }, out = {};
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i], name = el.localName, c, u;
+      if (name === 'scoreDef' || name === 'staffDef') { c = el.getAttribute('meter.count'); u = el.getAttribute('meter.unit'); }
+      else if (name === 'meterSig') { c = el.getAttribute('count'); u = el.getAttribute('unit'); }
+      if (c && u && +c > 0 && +u > 0) cur = { count: +c, unit: +u };
+      if (name === 'measure') out[el.getAttribute('xml:id')] = cur;
+    }
+    return out;
+  }
+
+  /**
+   * The beats of the music as played (repeats played out), in quarter notes from the start:
+   * [{q, first}] where first marks the first beat of a measure. 6/8, 9/8 and 12/8 are counted
+   * in dotted quarters; a short first measure (a pickup) is counted back from its end.
+   */
+  function beats(map) {
+    var meter = meters(), starts = [], end = 0;
+    for (var i = 0; i < map.length; i++) {
+      if (map[i].qstamp > end) end = map[i].qstamp;
+      if (map[i].measureOn) starts.push({ id: map[i].measureOn, q: map[i].qstamp });
+    }
+    var out = [];
+    for (var j = 0; j < starts.length; j++) {
+      var m = meter[starts[j].id.replace(/-rend\d+$/, '')] || { count: 4, unit: 4 };
+      var compound = m.unit === 8 && m.count % 3 === 0 && m.count > 3;
+      var beat = compound ? 1.5 : 4 / m.unit, whole = m.count * 4 / m.unit;
+      var len = (j + 1 < starts.length ? starts[j + 1].q : end) - starts[j].q;
+      if (len <= 0) continue;
+      var back = j === 0 && len < whole - 1e-6 ? whole - len : 0;
+      for (var k = 0; ; k++) {
+        var t = k * beat - back;
+        if (t >= len - 1e-6) break;
+        if (t > -1e-6) out.push({ q: starts[j].q + Math.max(0, t), first: k === 0 });
+      }
+    }
+    return out;
+  }
+
+  function varLen(n, into) {
+    var bytes = [n & 0x7f];
+    while ((n >>= 7) > 0) bytes.unshift((n & 0x7f) | 0x80);
+    for (var i = 0; i < bytes.length; i++) into.push(bytes[i]);
+  }
+
+  /** The MIDI file [midi] (base64) with one more track: a woodblock on each of [clicks]. */
+  function withClicks(midi, clicks) {
+    var bin = atob(midi), b = [];
+    for (var i = 0; i < bin.length; i++) b.push(bin.charCodeAt(i));
+    var division = (b[12] << 8) | b[13];
+    if (division & 0x8000 || !clicks.length) return midi;
+    var ev = [];
+    for (var j = 0; j < clicks.length; j++) {
+      var at = Math.round(clicks[j].q * division), note = clicks[j].first ? 76 : 77;
+      ev.push({ t: at, o: 1, d: [0x99, note, clicks[j].first ? 120 : 95] });
+      ev.push({ t: at + Math.max(1, Math.round(division / 8)), o: 0, d: [0x89, note, 0] });
+    }
+    ev.sort(function (x, y) { return x.t - y.t || x.o - y.o; });
+    var track = [0, 0xb9, 7, 110], now = 0;
+    for (var k = 0; k < ev.length; k++) {
+      varLen(ev[k].t - now, track); now = ev[k].t;
+      track.push.apply(track, ev[k].d);
+    }
+    track.push(0, 0xff, 0x2f, 0);
+    var tracks = ((b[10] << 8) | b[11]) + 1;
+    b[8] = 0; b[9] = 1; b[10] = (tracks >> 8) & 0xff; b[11] = tracks & 0xff;
+    var len = track.length;
+    b.push(0x4d, 0x54, 0x72, 0x6b, (len >>> 24) & 0xff, (len >> 16) & 0xff, (len >> 8) & 0xff, len & 0xff);
+    for (var m = 0; m < len; m++) b.push(track[m]);
+    var out = '';
+    for (var n = 0; n < b.length; n += 8192) out += String.fromCharCode.apply(null, b.slice(n, n + 8192));
+    return btoa(out);
+  }
+
   window.EP = {
     /** Draws [xml] about [opts.width] CSS pixels wide at [opts.zoom] (1 = normal). */
     render: function (xml, opts) {
@@ -154,16 +234,20 @@
     },
 
     /**
-     * The sound of what is drawn, repeats played out, with every tempo times [adjust]:
+     * The sound of what is drawn, repeats played out, with every tempo times [adjust],
+     * and with a metronome's clicks on every beat if [metronome]:
      * {midi: base64 MIDI file, base: the score's first tempo (quarter notes a minute),
      * total: length in ms, start: when measure [startMeasure] (an id such as "m3") is
      * first reached, in ms}. Null if nothing is drawn.
      */
-    sound: function (adjust, startMeasure) {
+    sound: function (adjust, startMeasure, metronome) {
       if (!tk || !last) return null;
       tk.setOptions({ midiTempoAdjustment: adjust || 1 });
       var midi = tk.renderToMIDI();
       timemap = tk.renderToTimemap({ includeMeasures: true });
+      if (metronome) {
+        try { midi = withClicks(midi, beats(timemap)); } catch (e) { /* no clicks rather than no sound */ }
+      }
       var first = timemap.length ? timemap[0] : {}, end = timemap.length ? timemap[timemap.length - 1] : {};
       var start = 0;
       if (startMeasure) {
