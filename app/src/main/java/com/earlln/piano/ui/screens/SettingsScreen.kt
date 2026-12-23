@@ -16,7 +16,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -79,11 +78,9 @@ fun SettingsScreen(
                     Spacer(Modifier.height(10.dp))
                     ChordKeyboard(
                         chord = sample,
-                        height = if (prefs.showHand) 178.dp else 150.dp,
+                        height = 150.dp,
                         showLabels = prefs.showNoteNames,
                         showFingers = prefs.showFingers,
-                        showHand = prefs.showHand,
-                        handOpacity = prefs.handOpacity,
                         minOctaves = 2,
                     )
                 }
@@ -97,55 +94,6 @@ fun SettingsScreen(
                 checked = prefs.showFingers,
                 onChange = { on -> KeyboardSettings.update { it.copy(showFingers = on) } },
             )
-        }
-
-        item {
-            SettingSwitch(
-                title = "손 모양",
-                description = "손가락이 어느 방향으로 뻗는지 실루엣으로 보여 줍니다. " +
-                    "손가락 번호를 끄면 함께 사라집니다.",
-                checked = prefs.showHand,
-                onChange = { on -> KeyboardSettings.update { it.copy(showHand = on) } },
-            )
-        }
-
-        if (prefs.showHand) {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    ),
-                    shape = RoundedCornerShape(16.dp),
-                ) {
-                    Column(Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "손 모양 진하기",
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                "${(prefs.handOpacity * 100).toInt()}%",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Text(
-                            "옅게 두면 건반이 그대로 비쳐 보이고, 진하게 두면 손 모양이 또렷합니다.",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Slider(
-                            value = prefs.handOpacity,
-                            onValueChange = { value ->
-                                KeyboardSettings.update { it.copy(handOpacity = value) }
-                            },
-                            valueRange = 0.15f..0.9f,
-                        )
-                    }
-                }
-            }
         }
 
         item {

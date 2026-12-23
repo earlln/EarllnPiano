@@ -13,7 +13,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.ExperimentalTextApi
@@ -73,8 +72,6 @@ fun PianoKeyboard(
     height: Dp = 132.dp,
     showLabels: Boolean = true,
     showOctaveMarkers: Boolean = true,
-    showHand: Boolean = false,
-    handOpacity: Float = 0.55f,
     minOctaves: Int = 2,
 ) {
     val textMeasurer = rememberTextMeasurer()
@@ -90,8 +87,6 @@ fun PianoKeyboard(
                 textMeasurer = textMeasurer,
                 showLabels = showLabels,
                 showOctaveMarkers = showOctaveMarkers,
-                showHand = showHand,
-                handOpacity = handOpacity,
             )
         }
     }
@@ -107,8 +102,6 @@ fun ChordKeyboard(
     height: Dp = 132.dp,
     showLabels: Boolean = true,
     showFingers: Boolean = false,
-    showHand: Boolean = false,
-    handOpacity: Float = 0.55f,
     minOctaves: Int = 2,
 ) {
     val highlights = remember(chord, inversion, startOctave, showFingers) {
@@ -119,8 +112,6 @@ fun ChordKeyboard(
         modifier = modifier,
         height = height,
         showLabels = showLabels,
-        showHand = showHand && showFingers,
-        handOpacity = handOpacity,
         minOctaves = minOctaves,
     )
 }
@@ -175,8 +166,6 @@ private fun DrawScope.drawKeyboard(
     textMeasurer: TextMeasurer,
     showLabels: Boolean,
     showOctaveMarkers: Boolean,
-    showHand: Boolean,
-    handOpacity: Float,
 ) {
     val whiteCount = octaves * 7
     if (whiteCount == 0) return
@@ -186,8 +175,8 @@ private fun DrawScope.drawKeyboard(
     val blackHeight = whiteHeight * 0.62f
     val corner = CornerRadius(whiteWidth * 0.12f, whiteWidth * 0.12f)
     val labelSize = (whiteWidth * 0.36f).coerceIn(7f, 13f * density)
-    // Gathered while the keys are drawn and used afterwards, so the hand lies over every
-    // key rather than under the black ones, and the numbers sit on top of the hand.
+    // Gathered while the keys are drawn and used afterwards, so the numbers sit on top of
+    // every key rather than under the black ones.
     val fingertips = mutableListOf<Fingertip>()
     val names = mutableListOf<NameDraw>()
 
@@ -220,12 +209,10 @@ private fun DrawScope.drawKeyboard(
         }
         val whiteLabel = highlight?.label
         if (showLabels && whiteLabel != null) {
-            // Held back until the hand is down: the palm covers the front of the keys,
-            // which is where these used to sit.
             names += NameDraw(
                 text = whiteLabel,
                 centerX = left + whiteWidth / 2f,
-                baseline = whiteHeight * if (showHand) 0.80f else 0.92f,
+                baseline = whiteHeight * 0.92f,
                 fontSizePx = labelSize,
             )
         } else if (showOctaveMarkers && index % 7 == 0) {
@@ -283,12 +270,7 @@ private fun DrawScope.drawKeyboard(
         }
     }
 
-    // --- The hand, then the writing on top of it --------------------------
-    if (showHand) {
-        fingertips.groupBy { it.hand }.forEach { (hand, spots) ->
-            drawHand(spots, hand, whiteWidth, handOpacity)
-        }
-    }
+    // --- The writing, on top of every key ---------------------------------
     names.forEach { name ->
         drawKeyLabel(
             textMeasurer, name.text, Color.White,
@@ -307,7 +289,7 @@ private fun DrawScope.drawKeyboard(
     }
 }
 
-/** A note name waiting to be written, once the hand is out of its way. */
+/** A note name waiting to be written, once the black keys are down. */
 private data class NameDraw(
     val text: String,
     val centerX: Float,
@@ -323,136 +305,6 @@ private data class Fingertip(
     val radius: Float,
     val keyColor: Color,
 )
-
-/**
- * Lays a hand over the keys it presses.
- *
- * Numbers alone say which finger without saying what the hand does — whether it sits square
- * or reaches, where the thumb tucks, how far the span is. Drawing the shape answers that in
- * one look.
- *
- * The player sits at the near edge, which on a keyboard drawn from above is the bottom of
- * the picture. So the wrist comes in from below, the knuckles sit across the front of the
- * keys, and the fingers reach away from the reader towards the back — the way their own
- * hand will look when they put it down.
- */
-private fun DrawScope.drawHand(
-    spots: List<Fingertip>,
-    hand: Hand,
-    whiteWidth: Float,
-    opacity: Float,
-) {
-    if (spots.isEmpty()) return
-    val ordered = spots.sortedBy { it.center.x }
-    val thumb = ordered.firstOrNull { it.finger == 1 }
-    val longFingers = ordered.filter { it.finger != 1 }
-    if (longFingers.isEmpty()) return
-
-    val skin = Color(0xFFD8A784)
-    val edge = Color(0xFF8A5F42)
-    val knuckleY = size.height * 0.88f
-    // The wrist runs off the bottom of the picture, the way a hand does off the near edge
-    // of a real keyboard.
-    val wristY = size.height * 1.14f
-    val palmCentre = longFingers.map { it.center.x }.average().toFloat()
-    val baseWidth = (whiteWidth * 0.46f).coerceAtLeast(4f * density)
-    val tipWidth = baseWidth * 0.66f
-
-    /** Where a finger leaves the hand: pulled towards the middle, and arched a little. */
-    fun knuckleOf(spot: Fingertip): Offset {
-        val x = spot.center.x + (palmCentre - spot.center.x) * 0.30f
-        val fromCentre = ((x - palmCentre) / (whiteWidth * 3f)).coerceIn(-1f, 1f)
-        return Offset(x, knuckleY + fromCentre * fromCentre * baseWidth * 0.5f)
-    }
-
-    // --- Palm, drawn first so the fingers sit on top of it -----------------
-    val leftBase = knuckleOf(longFingers.first())
-    val rightBase = knuckleOf(longFingers.last())
-    val palm = Path().apply {
-        moveTo(leftBase.x - baseWidth * 0.62f, leftBase.y)
-        lineTo(rightBase.x + baseWidth * 0.62f, rightBase.y)
-        // The heel of the hand narrows towards the wrist.
-        quadraticBezierTo(
-            rightBase.x + baseWidth * 0.30f, wristY - baseWidth,
-            palmCentre + baseWidth * 0.95f, wristY,
-        )
-        lineTo(palmCentre - baseWidth * 0.95f, wristY)
-        quadraticBezierTo(
-            leftBase.x - baseWidth * 0.30f, wristY - baseWidth,
-            leftBase.x - baseWidth * 0.62f, leftBase.y,
-        )
-        close()
-    }
-    drawPath(palm, skin.copy(alpha = opacity))
-    drawPath(palm, edge.copy(alpha = opacity * 0.7f), style = Stroke(width = 1.2f * density))
-
-    // --- The thumb, which comes in from the side of the hand ---------------
-    if (thumb != null) {
-        val fromLeft = hand == Hand.RIGHT
-        val anchor = Offset(
-            palmCentre + if (fromLeft) -baseWidth * 0.9f else baseWidth * 0.9f,
-            wristY - baseWidth * 1.9f,
-        )
-        drawDigit(anchor, thumb.center, baseWidth * 1.15f, tipWidth * 1.1f, skin, edge, opacity)
-    }
-
-    // --- The four long fingers --------------------------------------------
-    for (spot in longFingers) {
-        drawDigit(knuckleOf(spot), spot.center, baseWidth, tipWidth, skin, edge, opacity)
-    }
-}
-
-/**
- * One finger: a tapered shape with a rounded end, rather than a stick.
- *
- * The taper is what makes it read as a finger — a line of even thickness reads as a wire no
- * matter how it is coloured.
- */
-private fun DrawScope.drawDigit(
-    base: Offset,
-    tip: Offset,
-    baseWidth: Float,
-    tipWidth: Float,
-    skin: Color,
-    edge: Color,
-    opacity: Float,
-) {
-    val dx = tip.x - base.x
-    val dy = tip.y - base.y
-    val length = kotlin.math.sqrt(dx * dx + dy * dy)
-    if (length < 0.5f) return
-    val ux = dx / length
-    val uy = dy / length
-    // Perpendicular to the finger, for its two sides.
-    val px = -uy
-    val py = ux
-    val baseHalf = baseWidth / 2f
-    val tipHalf = tipWidth / 2f
-    // The fingertip rounds off just past the key it is on.
-    val overshootX = ux * tipHalf
-    val overshootY = uy * tipHalf
-
-    val path = Path().apply {
-        moveTo(base.x + px * baseHalf, base.y + py * baseHalf)
-        lineTo(tip.x + px * tipHalf, tip.y + py * tipHalf)
-        quadraticBezierTo(
-            tip.x + px * tipHalf + overshootX * 1.2f,
-            tip.y + py * tipHalf + overshootY * 1.2f,
-            tip.x + overshootX * 1.2f,
-            tip.y + overshootY * 1.2f,
-        )
-        quadraticBezierTo(
-            tip.x - px * tipHalf + overshootX * 1.2f,
-            tip.y - py * tipHalf + overshootY * 1.2f,
-            tip.x - px * tipHalf,
-            tip.y - py * tipHalf,
-        )
-        lineTo(base.x - px * baseHalf, base.y - py * baseHalf)
-        close()
-    }
-    drawPath(path, skin.copy(alpha = opacity))
-    drawPath(path, edge.copy(alpha = opacity * 0.7f), style = Stroke(width = 1.2f * density))
-}
 
 /**
  * Draws the finger that goes on a key.

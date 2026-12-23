@@ -123,11 +123,9 @@ fun ChordDetailScreen(
                     chord = chord,
                     inversion = inversion,
                     startOctave = 3,
-                    height = if (prefs.showHand) 178.dp else 150.dp,
+                    height = 150.dp,
                     showLabels = prefs.showNoteNames,
                     showFingers = prefs.showFingers,
-                    showHand = prefs.showHand,
-                    handOpacity = prefs.handOpacity,
                     minOctaves = 2,
                     modifier = if (prefs.swipeToInvert) {
                         Modifier.swipeInversions(chord.positionCount, inversion) { inversion = it }
@@ -139,7 +137,6 @@ fun ChordDetailScreen(
                 Text(
                     buildString {
                         if (prefs.swipeToInvert) append("건반을 좌우로 밀면 자리바꿈이 넘어갑니다. ")
-                        if (prefs.showHand) append("손 모양은 손가락이 뻗는 방향을 보여 주는 실루엣입니다. ")
                         if (prefs.showFingers) append("왼손이 짚는 자리는 어두운 동그라미입니다.")
                     }.ifBlank { "표시 옵션은 설정 화면에서 바꿀 수 있습니다." },
                     style = MaterialTheme.typography.labelMedium,
