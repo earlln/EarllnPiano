@@ -26,7 +26,7 @@
 // MIDI file of what is drawn and EP.playAt(ms) marks the notes sounding. Nothing here
 // leaves the device.
 (function () {
-  var tk = null, pending = null, last = null, playing = [], timemap = null;
+  var tk = null, pending = null, last = null, playing = [], timemap = null, meterCache = null;
   var host = window.Notation || { onReady: function () {}, onRendered: function () {}, onTap: function () {}, onError: function () {} };
 
   verovio.module.onRuntimeInitialized = function () {
@@ -103,6 +103,7 @@
 
   /** The time signature of every measure (by id, such as "m3"), from the drawn score. */
   function meters() {
+    if (meterCache) return meterCache;
     var doc = new DOMParser().parseFromString(tk.getMEI(), 'application/xml');
     var all = doc.getElementsByTagName('*'), cur = { count: 4, unit: 4 }, out = {};
     for (var i = 0; i < all.length; i++) {
@@ -112,7 +113,7 @@
       if (c && u && +c > 0 && +u > 0) cur = { count: +c, unit: +u };
       if (name === 'measure') out[el.getAttribute('xml:id')] = cur;
     }
-    return out;
+    return (meterCache = out);
   }
 
   /**
@@ -203,6 +204,7 @@
         document.getElementById('status').textContent = '';
         last = opts;
         timemap = null;
+        meterCache = null;
         playing = [];
         EP.problems(opts.problems || []);
         EP.markStart(opts.start || null);
