@@ -26,6 +26,8 @@ data class PlaybackState(
     val bpm: Int? = null,
     /** A metronome's click on every beat, with the music. */
     val metronome: Boolean = false,
+    /** The notes' own sound; off, only the metronome sounds while the notes are marked. */
+    val melody: Boolean = true,
     val error: String? = null,
 )
 
@@ -42,7 +44,10 @@ class NotationPlayer(
 ) {
     private val prefs = context.getSharedPreferences("notation", Context.MODE_PRIVATE)
 
-    var state = PlaybackState(metronome = prefs.getBoolean(KEY_METRONOME, false))
+    var state = PlaybackState(
+        metronome = prefs.getBoolean(KEY_METRONOME, false),
+        melody = prefs.getBoolean(KEY_MELODY, true),
+    )
         private set(value) {
             field = value
             onState(value)
@@ -113,6 +118,18 @@ class NotationPlayer(
     fun setMetronome(on: Boolean) {
         prefs.edit().putBoolean(KEY_METRONOME, on).apply()
         state = state.copy(metronome = on)
+        remake()
+    }
+
+    /** The notes' own sound, or not; kept for the next time. Playing goes on from where it is. */
+    fun setMelody(on: Boolean) {
+        prefs.edit().putBoolean(KEY_MELODY, on).apply()
+        state = state.copy(melody = on)
+        remake()
+    }
+
+    /** Makes the sound again, from the same place, as the settings now are. */
+    private fun remake() {
         val p = player ?: return
         val at = p.currentPosition
         if (p.isPlaying) {
@@ -143,7 +160,7 @@ class NotationPlayer(
         val wanted = state.bpm
         adjust = if (base != null && wanted != null) wanted.toDouble() / base else 1.0
         val measure = startMeasure?.let { JSONObject.quote("m$it") } ?: "null"
-        val json = evaluate("EP.sound($adjust, $measure, ${state.metronome})")
+        val json = evaluate("EP.sound($adjust, $measure, ${state.metronome}, ${state.melody})")
         val sound = runCatching { JSONObject(json) }.getOrNull()
         if (sound == null) {
             state = state.copy(playing = false, paused = false, error = "아직 악보를 그리는 중입니다.")
@@ -200,6 +217,7 @@ class NotationPlayer(
 
     private companion object {
         const val KEY_METRONOME = "metronome"
+        const val KEY_MELODY = "melody"
     }
 
     private suspend fun evaluate(js: String): String = suspendCancellableCoroutine { cont ->

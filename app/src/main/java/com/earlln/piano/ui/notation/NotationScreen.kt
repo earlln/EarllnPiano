@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
@@ -70,6 +71,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -276,6 +278,7 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
                 onStop = player::stop,
                 onTempo = player::setTempo,
                 onMetronome = player::setMetronome,
+                onMelody = player::setMelody,
                 onFromStart = { startMeasure = null },
             )
         }
@@ -338,7 +341,22 @@ private fun measureOf(score: NotationScore?, target: NotationTarget?): Int? = wh
     is NotationTarget.Measure -> target.measure
 }
 
-/** Play, pause and stop; the tempo; and where playing starts. */
+/** A sound to play or not: filled in the main colour when on, a grey outline when off. */
+@Composable
+private fun SoundToggle(on: Boolean, onChange: (Boolean) -> Unit, icon: ImageVector, offLabel: String, onLabel: String) {
+    OutlinedIconToggleButton(
+        checked = on,
+        onCheckedChange = onChange,
+        colors = IconButtonDefaults.outlinedIconToggleButtonColors(
+            contentColor = MaterialTheme.colorScheme.outline,
+            checkedContainerColor = MaterialTheme.colorScheme.primary,
+            checkedContentColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+        border = if (on) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) { Icon(icon, if (on) offLabel else onLabel) }
+}
+
+/** Play, pause and stop; the tempo; the sounds; and where playing starts. */
 @Composable
 private fun PlayBar(
     playback: PlaybackState,
@@ -348,6 +366,7 @@ private fun PlayBar(
     onStop: () -> Unit,
     onTempo: (Int?) -> Unit,
     onMetronome: (Boolean) -> Unit,
+    onMelody: (Boolean) -> Unit,
     onFromStart: () -> Unit,
 ) {
     val bpm = playback.bpm ?: playback.baseBpm
@@ -370,19 +389,6 @@ private fun PlayBar(
                 IconButton(onClick = onPlay) { Icon(Icons.Filled.PlayArrow, if (playback.paused) "이어서 재생" else "재생") }
             }
             IconButton(onClick = onStop, enabled = playback.playing || playback.paused) { Icon(Icons.Filled.Stop, "정지") }
-            // On: filled in the main colour; off: only the outline of the icon, greyed.
-            OutlinedIconToggleButton(
-                checked = playback.metronome,
-                onCheckedChange = onMetronome,
-                colors = IconButtonDefaults.outlinedIconToggleButtonColors(
-                    contentColor = MaterialTheme.colorScheme.outline,
-                    checkedContainerColor = MaterialTheme.colorScheme.primary,
-                    checkedContentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-                border = if (playback.metronome) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Icon(MetronomeIcon, if (playback.metronome) "메트로놈 끄기" else "메트로놈 켜기")
-            }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { change(-5) }) { Text("−5") }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -395,9 +401,18 @@ private fun PlayBar(
             if (playback.bpm != null) TextButton(onClick = { onTempo(null) }) { Text("원래대로") }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
+            SoundToggle(playback.melody, onMelody, Icons.Filled.MusicNote, "멜로디 끄기", "멜로디 켜기")
+            SoundToggle(playback.metronome, onMetronome, MetronomeIcon, "메트로놈 끄기", "메트로놈 켜기")
             Text(
-                playback.error ?: ((if (playback.metronome) "메트로놈 켬 · " else "") +
-                    if (startMeasure == null) "처음부터 재생 · 마디를 탭하면 거기서부터" else "${startMeasure + 1}마디부터 재생 (파란 오선)"),
+                playback.error ?: when {
+                    !playback.melody && !playback.metronome -> "소리 없이 음표만 따라감"
+                    !playback.melody -> "메트로놈만 · "
+                    playback.metronome -> "메트로놈과 함께 · "
+                    else -> ""
+                }.let { sound ->
+                    if (!playback.melody && !playback.metronome) sound
+                    else sound + if (startMeasure == null) "처음부터 재생 · 마디를 탭하면 거기서부터" else "${startMeasure + 1}마디부터 재생 (파란 오선)"
+                },
                 Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.labelMedium,
                 color = if (playback.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,

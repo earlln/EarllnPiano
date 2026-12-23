@@ -153,13 +153,14 @@
   /**
    * The MIDI file [midi] (base64) with one more track: a woodblock (the melodic instrument, on
    * a channel of its own) on each of [clicks], higher on the first beat of a measure. Not the
-   * drum kit: Android's synthesizer leaves some of its sounds out.
+   * drum kit: Android's synthesizer leaves some of its sounds out. Unless [melody], the music's
+   * own channels are turned all the way down, so only the clicks sound.
    */
-  function withClicks(midi, clicks) {
+  function withClicks(midi, clicks, melody) {
     var bin = atob(midi), b = [];
     for (var i = 0; i < bin.length; i++) b.push(bin.charCodeAt(i));
     var division = (b[12] << 8) | b[13];
-    if (division & 0x8000 || !clicks.length) return midi;
+    if (division & 0x8000 || (!clicks.length && melody)) return midi;
     var ev = [];
     for (var j = 0; j < clicks.length; j++) {
       var at = Math.round(clicks[j].q * division), note = clicks[j].first ? 84 : 77;
@@ -168,6 +169,12 @@
     }
     ev.sort(function (x, y) { return x.t - y.t || x.o - y.o; });
     var track = [0, 0xcf, 115, 0, 0xbf, 7, 127], now = 0;
+    if (!melody) {
+      for (var c = 0; c < 15; c++) {
+        if (c === 9) continue;
+        track.push(0, 0xb0 | c, 7, 0, 0, 0xb0 | c, 11, 0);
+      }
+    }
     for (var k = 0; k < ev.length; k++) {
       varLen(ev[k].t - now, track); now = ev[k].t;
       track.push.apply(track, ev[k].d);
@@ -241,18 +248,19 @@
 
     /**
      * The sound of what is drawn, repeats played out, with every tempo times [adjust],
-     * and with a metronome's clicks on every beat if [metronome]:
+     * with a metronome's clicks on every beat if [metronome], and without the notes'
+     * own sound if [melody] is false (they are still marked as they go by):
      * {midi: base64 MIDI file, base: the score's first tempo (quarter notes a minute),
      * total: length in ms, start: when measure [startMeasure] (an id such as "m3") is
      * first reached, in ms}. Null if nothing is drawn.
      */
-    sound: function (adjust, startMeasure, metronome) {
+    sound: function (adjust, startMeasure, metronome, melody) {
       if (!tk || !last) return null;
       tk.setOptions({ midiTempoAdjustment: adjust || 1 });
       var midi = tk.renderToMIDI();
       timemap = tk.renderToTimemap({ includeMeasures: true });
-      if (metronome) {
-        try { midi = withClicks(midi, beats(timemap)); } catch (e) { /* no clicks rather than no sound */ }
+      if (metronome || melody === false) {
+        try { midi = withClicks(midi, metronome ? beats(timemap) : [], melody !== false); } catch (e) { /* the plain sound rather than none */ }
       }
       var first = timemap.length ? timemap[0] : {}, end = timemap.length ? timemap[timemap.length - 1] : {};
       var start = 0;
