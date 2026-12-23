@@ -146,16 +146,6 @@ fun SettingsScreen(
                     }
                 }
             }
-
-            item {
-                SettingSwitch(
-                    title = "코드 목록에서도 손 모양",
-                    description = "목록의 작은 건반에도 손을 그립니다. " +
-                        "그림이 커지는 대신 한 화면에 보이는 코드 수가 줄어듭니다.",
-                    checked = prefs.handInList,
-                    onChange = { on -> KeyboardSettings.update { it.copy(handInList = on) } },
-                )
-            }
         }
 
         item {

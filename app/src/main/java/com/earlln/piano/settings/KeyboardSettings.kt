@@ -19,8 +19,6 @@ data class KeyboardPrefs(
     val showNoteNames: Boolean = true,
     /** Dragging a keyboard sideways walks the inversions. */
     val swipeToInvert: Boolean = true,
-    /** The hand on the small keyboards in the chord list, not only the big one. */
-    val handInList: Boolean = true,
 )
 
 /**
@@ -50,7 +48,6 @@ object KeyboardSettings {
             handOpacity = store.getFloat("handOpacity", defaults.handOpacity),
             showNoteNames = store.getBoolean("showNoteNames", defaults.showNoteNames),
             swipeToInvert = store.getBoolean("swipeToInvert", defaults.swipeToInvert),
-            handInList = store.getBoolean("handInList", defaults.handInList),
         )
     }
 
@@ -63,7 +60,6 @@ object KeyboardSettings {
             putFloat("handOpacity", next.handOpacity)
             putBoolean("showNoteNames", next.showNoteNames)
             putBoolean("swipeToInvert", next.swipeToInvert)
-            putBoolean("handInList", next.handInList)
         }
     }
 
