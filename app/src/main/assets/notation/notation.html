@@ -149,7 +149,11 @@
     for (var i = 0; i < bytes.length; i++) into.push(bytes[i]);
   }
 
-  /** The MIDI file [midi] (base64) with one more track: a woodblock on each of [clicks]. */
+  /**
+   * The MIDI file [midi] (base64) with one more track: a woodblock (the melodic instrument, on
+   * a channel of its own) on each of [clicks], higher on the first beat of a measure. Not the
+   * drum kit: Android's synthesizer leaves some of its sounds out.
+   */
   function withClicks(midi, clicks) {
     var bin = atob(midi), b = [];
     for (var i = 0; i < bin.length; i++) b.push(bin.charCodeAt(i));
@@ -157,12 +161,12 @@
     if (division & 0x8000 || !clicks.length) return midi;
     var ev = [];
     for (var j = 0; j < clicks.length; j++) {
-      var at = Math.round(clicks[j].q * division), note = clicks[j].first ? 76 : 77;
-      ev.push({ t: at, o: 1, d: [0x99, note, clicks[j].first ? 120 : 95] });
-      ev.push({ t: at + Math.max(1, Math.round(division / 8)), o: 0, d: [0x89, note, 0] });
+      var at = Math.round(clicks[j].q * division), note = clicks[j].first ? 84 : 77;
+      ev.push({ t: at, o: 1, d: [0x9f, note, clicks[j].first ? 127 : 112] });
+      ev.push({ t: at + Math.max(1, Math.round(division / 4)), o: 0, d: [0x8f, note, 0] });
     }
     ev.sort(function (x, y) { return x.t - y.t || x.o - y.o; });
-    var track = [0, 0xb9, 7, 110], now = 0;
+    var track = [0, 0xcf, 115, 0, 0xbf, 7, 127], now = 0;
     for (var k = 0; k < ev.length; k++) {
       varLen(ev[k].t - now, track); now = ev[k].t;
       track.push.apply(track, ev[k].d);
