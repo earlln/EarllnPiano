@@ -49,10 +49,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PhotoFilter
 import androidx.compose.material.icons.filled.Piano
 import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.WidthFull
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,7 +65,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -120,7 +117,6 @@ import com.earlln.piano.library.ScoreTranspose
 import com.earlln.piano.library.SyncException
 import com.earlln.piano.library.ViewPage
 import com.earlln.piano.settings.KeyboardSettings
-import com.earlln.piano.sheet.LivePages
 import com.earlln.piano.ui.components.ChordRow
 import com.earlln.piano.ui.theme.ViewerBackground
 import com.earlln.piano.ui.theme.ViewerBar
@@ -154,8 +150,6 @@ fun ScoreViewerScreen(
     scoreId: String,
     startPage: Int,
     onBack: () -> Unit,
-    onConvertPage: (filePath: String, key: String) -> Unit,
-    onConvertScore: () -> Unit,
     onOpenNotation: () -> Unit = {},
 ) {
     val library by ScoreLibrary.state.collectAsState()
@@ -189,13 +183,10 @@ fun ScoreViewerScreen(
     }
     var chromeVisible by remember { mutableStateOf(true) }
     var fitWidth by remember { mutableStateOf(false) }
-    var showTranspose by remember { mutableStateOf(false) }
     var showChords by remember { mutableStateOf(false) }
     var showEditor by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
-    var shift by remember(scoreId) { mutableIntStateOf(ScoreLibrary.shiftFor(scoreId)) }
-    var live by remember { mutableStateOf(ScoreLibrary.liveTranspose) }
     // Fixing a chord or two of one page where it stands: no key, no converter screen.
     val fixer: SheetConverterViewModel = viewModel(key = "fix-$scoreId")
     val fix by fixer.state.collectAsState()
@@ -211,8 +202,6 @@ fun ScoreViewerScreen(
     }
     var menuOpen by remember { mutableStateOf(false) }
     var confirmRestore by remember { mutableStateOf(false) }
-    // A score converted and saved elsewhere comes back in its new key, shift reset.
-    LaunchedEffect(score.meta.key) { shift = ScoreLibrary.shiftFor(scoreId) }
 
     SystemBars(visible = chromeVisible)
 
@@ -244,7 +233,7 @@ fun ScoreViewerScreen(
             .focusRequester(focus)
             .focusable()
             .onKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown || showTranspose || showChords || showEditor) return@onKeyEvent false
+                if (event.type != KeyEventType.KeyDown || showChords || showEditor) return@onKeyEvent false
                 // Bluetooth page turners send these keys; so do keyboards.
                 when (event.key) {
                     Key.Spacebar -> { goTo(pager.currentPage + if (event.isShiftPressed) -1 else 1); true }
@@ -271,8 +260,6 @@ fun ScoreViewerScreen(
                 page = list[index],
                 version = version,
                 isCurrent = index == pager.currentPage,
-                liveShift = if (live) shift else 0,
-                keyText = score.meta.key,
                 fitWidth = fitWidth,
                 onZoomChanged = { if (index == pager.currentPage) zoomed = it },
                 onTap = { offset, width ->
@@ -295,20 +282,16 @@ fun ScoreViewerScreen(
                     Column(Modifier.weight(1f)) {
                         Text(score.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            metaLine(score, shift),
+                            metaLine(score),
                             style = MaterialTheme.typography.labelMedium,
                             color = Color(0xFFAAAAAA),
                             maxLines = 1,
                         )
                     }
-                    ToolButton(
-                        icon = Icons.Filled.SwapVert,
-                        label = "조옮김",
-                        active = shift != 0,
-                        onClick = { showTranspose = true },
-                    )
+                    // Moving to another key is done on the notation, where the notes move too;
+                    // this picture of the page stays as it was written.
+                    ToolButton(icon = Icons.Filled.MusicNote, label = "음표 악보", onClick = onOpenNotation)
                     ToolButton(icon = Icons.Filled.Piano, label = "건반", onClick = { showChords = true })
-                    ToolButton(icon = Icons.Filled.PhotoFilter, label = "코드 변환", onClick = onConvertScore)
                     ToolButton(
                         icon = if (fitWidth) Icons.Filled.FitScreen else Icons.Filled.WidthFull,
                         label = if (fitWidth) "전체" else "너비",
@@ -318,28 +301,9 @@ fun ScoreViewerScreen(
                         ToolButton(icon = Icons.Filled.MoreVert, label = "더보기", onClick = { menuOpen = true })
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(
-                                text = { Text(if (score.hasNotation) "음표 악보 (음표까지 조옮김·고치기)" else "음표 악보 만들기 (MusicXML)") },
-                                leadingIcon = { Icon(Icons.Filled.MusicNote, contentDescription = null) },
-                                onClick = { menuOpen = false; onOpenNotation() },
-                            )
-                            DropdownMenuItem(
                                 text = { Text("곡 정보 수정") },
                                 leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
                                 onClick = { menuOpen = false; showEditor = true },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("이 페이지만 코드 변환") },
-                                leadingIcon = { Icon(Icons.Filled.PhotoFilter, contentDescription = null) },
-                                onClick = {
-                                    menuOpen = false
-                                    val page = list[pager.currentPage]
-                                    status = "페이지 준비 중…"
-                                    scope.launch {
-                                        val file = runCatching { PageLoader.exportForConverter(page, context.cacheDir) }.getOrNull()
-                                        status = null
-                                        if (file != null) onConvertPage(file.path, score.meta.key) else status = "페이지를 열지 못했습니다."
-                                    }
-                                },
                             )
                             DropdownMenuItem(
                                 text = { Text("이 페이지 코드 고치기") },
@@ -398,31 +362,9 @@ fun ScoreViewerScreen(
         }
     }
 
-    if (showTranspose) {
-        ModalBottomSheet(onDismissRequest = { showTranspose = false }) {
-            TransposePanel(
-                score = score,
-                shift = shift,
-                live = live,
-                onLive = {
-                    live = it
-                    ScoreLibrary.liveTranspose = it
-                },
-                onShift = {
-                    shift = Math.floorMod(it, 12)
-                    ScoreLibrary.setShift(scoreId, shift)
-                },
-                onConvertScore = {
-                    showTranspose = false
-                    onConvertScore()
-                },
-            )
-        }
-    }
-
     if (showChords) {
         ModalBottomSheet(onDismissRequest = { showChords = false }) {
-            ScoreChordsPanel(score = score, shift = shift)
+            ScoreChordsPanel(score = score, shift = 0)
         }
     }
 
@@ -545,7 +487,6 @@ fun ScoreViewerScreen(
                         try {
                             ScoreLibrary.restoreOriginal(score.id)
                             ScoreLibrary.setShift(score.id, 0)
-                            shift = 0
                             confirmRestore = false
                         } catch (e: SyncException) {
                             error = "되돌리지 못했습니다: ${e.message}"
@@ -593,19 +534,9 @@ fun ScoreViewerScreen(
     }
 }
 
-private fun metaLine(score: Score, shift: Int): String {
+private fun metaLine(score: Score): String {
     val parts = mutableListOf(score.meta.artist)
-    val key = score.keyOrNull
-    if (score.meta.key.isNotBlank()) {
-        parts += if (shift != 0 && key != null) {
-            "키 ${score.meta.key} → ${ScoreTranspose.targetKey(key, shift).shortName}"
-        } else {
-            "키 ${score.meta.key}"
-        }
-    } else if (shift != 0) {
-        val signed = ScoreTranspose.signed(shift)
-        parts += "${if (signed > 0) "+" else ""}$signed 반음"
-    }
+    if (score.meta.key.isNotBlank()) parts += "키 ${score.meta.key}"
     return parts.filter { it.isNotBlank() }.joinToString(" · ")
 }
 
@@ -621,8 +552,6 @@ private fun ZoomablePage(
     page: ViewPage,
     version: String?,
     isCurrent: Boolean,
-    liveShift: Int,
-    keyText: String,
     fitWidth: Boolean,
     onZoomChanged: (Boolean) -> Unit,
     onTap: (Offset, Float) -> Unit,
@@ -634,19 +563,8 @@ private fun ZoomablePage(
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
         val target = (widthPx * 1.6f).toInt().coerceIn(800, 2400)
-        val context = LocalContext.current
-        var converting by remember { mutableStateOf(false) }
-        // The page as stored shows first; in a transposed key it is swapped for the redrawn
-        // page once that is ready.
-        val bitmap by produceState<Bitmap?>(null, page, version, target, liveShift, keyText) {
-            val original = runCatching { PageLoader.load(page, target) }.getOrNull()
-            if (value == null || Math.floorMod(liveShift, 12) == 0) value = original
-            if (Math.floorMod(liveShift, 12) != 0) {
-                converting = true
-                val moved = runCatching { LivePages.converted(context, page, keyText, liveShift, target) }.getOrNull()
-                converting = false
-                value = moved ?: original
-            }
+        val bitmap by produceState<Bitmap?>(null, page, version, target) {
+            value = runCatching { PageLoader.load(page, target) }.getOrNull()
         }
         var scale by remember { mutableFloatStateOf(1f) }
         var offset by remember { mutableStateOf(Offset.Zero) }
@@ -722,20 +640,6 @@ private fun ZoomablePage(
             translationY = offset.y
         }
 
-        if (converting) {
-            Surface(
-                color = Color.Black.copy(alpha = 0.65f),
-                contentColor = Color.White,
-                shape = RoundedCornerShape(50),
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 96.dp).zIndex(1f),
-            ) {
-                Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
-                    Spacer(Modifier.width(8.dp))
-                    Text("코드 바꾸는 중…", style = MaterialTheme.typography.labelMedium)
-                }
-            }
-        }
         val image = bitmap
         if (image == null) {
             Box(Modifier.fillMaxSize().then(gestures), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -757,84 +661,6 @@ private fun ZoomablePage(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize().then(gestures).then(layer),
             )
-        }
-    }
-}
-
-/** The transposition panel: pick a key, see every chord of the score moved to it. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun TransposePanel(
-    score: Score,
-    shift: Int,
-    live: Boolean,
-    onLive: (Boolean) -> Unit,
-    onShift: (Int) -> Unit,
-    onConvertScore: () -> Unit,
-) {
-    val key = score.keyOrNull
-    val signed = ScoreTranspose.signed(shift)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
-        Text("조옮김", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = { onShift(shift - 1) }) { Text("−1") }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                val name = when {
-                    key == null -> if (signed == 0) "원래대로" else "${if (signed > 0) "+" else ""}$signed 반음"
-                    signed == 0 -> "${key.shortName} (원래 키)"
-                    else -> "${ScoreTranspose.targetKey(key, shift).shortName} (${if (signed > 0) "+" else ""}$signed)"
-                }
-                Text(name, style = MaterialTheme.typography.titleMedium)
-            }
-            Spacer(Modifier.width(12.dp))
-            OutlinedButton(onClick = { onShift(shift + 1) }) { Text("+1") }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton(onClick = { onShift(0) }, enabled = shift != 0) { Text("원래 키로") }
-        }
-        Spacer(Modifier.height(8.dp))
-        val info = listOfNotNull(
-            if (shift == 0) "원래 키입니다." else "${if (signed > 0) "+" else ""}$signed 반음",
-            ScoreTranspose.capoHint(shift),
-        ).joinToString(" · ")
-        Text(info, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("악보 위 코드도 바꿔 보기", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "보기만 바뀌고 저장소의 악보는 그대로입니다. 처음엔 페이지마다 몇 초 걸립니다.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Switch(checked = live, onCheckedChange = onLive)
-        }
-        TextButton(onClick = onConvertScore) { Text("이 키로 악보 전체를 변환해 저장하기 →") }
-        Spacer(Modifier.height(8.dp))
-        val lines = ScoreTranspose.lines(score, shift)
-        if (lines.isEmpty()) {
-            Text(
-                "곡 정보의 코드 칸에 코드를 입력하면 여기에 조옮김된 코드가 표시됩니다. " +
-                    "악보 위 코드를 직접 바꾸려면 상단의 '이 페이지 코드 변환'을 누르세요.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        } else {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                lines.forEach { line ->
-                    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(10.dp)) {
-                        Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(line.moved, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            if (shift != 0) {
-                                Text(line.original, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }
