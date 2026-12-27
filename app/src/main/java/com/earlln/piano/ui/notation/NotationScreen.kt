@@ -88,6 +88,11 @@ import com.earlln.piano.library.ScoreTranspose
 import com.earlln.piano.notation.NotationScore
 import kotlinx.coroutines.launch
 import java.io.File
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ExperimentalMaterial3Api
+import com.earlln.piano.library.Score
+import com.earlln.piano.ui.components.ChordRow
+import androidx.compose.foundation.layout.height
 
 private val Bar = Color(0xFF202124)
 private val BarText = Color(0xFFEEEEEE)
@@ -96,6 +101,7 @@ private val BarText = Color(0xFFEEEEEE)
  * A score's notes, drawn anew: viewed in any key, and corrected by hand — notes, rests,
  * accidentals, lengths, words of every verse, chord symbols and key signatures.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotationScreen(scoreId: String, onBack: () -> Unit) {
     val library by ScoreLibrary.state.collectAsState()
@@ -110,6 +116,8 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
     var askLeave by remember { mutableStateOf(false) }
     var askDelete by remember { mutableStateOf(false) }
     var importError by remember { mutableStateOf<String?>(null) }
+    // A chord symbol tapped outside editing: shown on a keyboard, in the key on screen.
+    var tappedChord by remember { mutableStateOf<String?>(null) }
 
     // Playing the score: from the measure tapped (or the beginning), at a tempo of one's own.
     val page = remember(scoreId) { NotationPage() }
@@ -232,6 +240,9 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
                     onTap = { target ->
                         if (state.editing) {
                             vm.select(target)
+                        } else if (target is NotationTarget.Harmony) {
+                            // A chord symbol shows its keyboard, as written on screen now.
+                            tappedChord = shownHarmony(vm.score, vm.noteShift, target)
                         } else {
                             // Outside editing, a tap picks where playing starts.
                             val m = measureOf(vm.score, target)
@@ -284,6 +295,25 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
         }
     }
 
+    tappedChord?.let { text ->
+        ModalBottomSheet(onDismissRequest = { tappedChord = null }) {
+            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 32.dp)) {
+                val chord = remember(text) { Score.parseChord(text) }
+                if (chord != null) {
+                    ChordRow(chord = chord, onClick = {})
+                } else {
+                    Text(text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "건반으로 그릴 수 없는 코드입니다. 고치기(연필)에서 코드를 고칠 수 있습니다.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+
     if (askLeave) {
         AlertDialog(
             onDismissRequest = { askLeave = false },
@@ -329,6 +359,16 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
             confirmButton = { TextButton(onClick = { importError = null }) { Text("확인") } },
         )
     }
+}
+
+/** The text of a tapped chord symbol as the score is shown, moved to the key on screen. */
+private fun shownHarmony(score: NotationScore?, move: Int, target: NotationTarget.Harmony): String? {
+    val s = score ?: return null
+    val shown = if (Math.floorMod(move, 12) == 0) s else s.transposed(move)
+    return shown.harmonies()
+        .firstOrNull { it.measureIndex == target.measure && it.ordinal == target.ordinal }
+        ?.text
+        ?.takeIf { it.isNotBlank() }
 }
 
 /** The measure a tap on the drawn score landed in (0-based), if any. */
