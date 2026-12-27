@@ -299,8 +299,6 @@ private fun AppNavHost(
                 scoreId = entry.arguments?.getString("id").orEmpty(),
                 startPage = entry.arguments?.getInt("page") ?: 0,
                 onBack = { navController.popBackStack() },
-                onConvertPage = { file, key -> navController.navigate(Routes.converter(file, key)) },
-                onConvertScore = { navController.navigate(Routes.convertScore(entry.arguments?.getString("id").orEmpty())) },
                 onOpenNotation = { navController.navigate(Routes.notation(entry.arguments?.getString("id").orEmpty())) },
             )
         }
