@@ -84,7 +84,9 @@ fun PianoCodeApp() {
 
     val destination = Destination.entries.firstOrNull { it.route == baseRoute }
     val isHome = baseRoute == Destination.HOME.route
-    val isViewer = currentRoute?.startsWith("score/") == true
+    // Full-screen pages that draw their own toolbar: the score viewer and the notation. The
+    // app bar over the notation covered its toolbar, keys and all, under a "코드 상세" title.
+    val isViewer = currentRoute?.startsWith("score/") == true || currentRoute?.startsWith("notation/") == true
     val isConvertScore = currentRoute?.startsWith("convert/") == true
     val batchMode = if (currentRoute?.startsWith("batchread/") == true) {
         BatchMode.entries.firstOrNull { it.route == backStackEntry?.arguments?.getString("mode") }
@@ -146,7 +148,7 @@ fun PianoCodeApp() {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            // The score viewer is full screen and draws its own toolbar.
+            // The score viewer and the notation are full screen and draw their own toolbars.
             if (!isViewer) {
                 TopAppBar(
                     title = {
