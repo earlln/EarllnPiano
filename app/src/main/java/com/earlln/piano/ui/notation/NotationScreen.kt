@@ -93,6 +93,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import com.earlln.piano.library.Score
 import com.earlln.piano.ui.components.ChordRow
 import androidx.compose.foundation.layout.height
+import androidx.compose.material3.LinearProgressIndicator
 
 private val Bar = Color(0xFF202124)
 private val BarText = Color(0xFFEEEEEE)
@@ -118,6 +119,10 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
     var importError by remember { mutableStateOf<String?>(null) }
     // A chord symbol tapped outside editing: shown on a keyboard, in the key on screen.
     var tappedChord by remember { mutableStateOf<String?>(null) }
+    // The high-quality piano, downloaded on request.
+    var askPack by remember { mutableStateOf(false) }
+    var showPack by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { PianoPack.check(context) }
 
     // Playing the score: from the measure tapped (or the beginning), at a tempo of one's own.
     val page = remember(scoreId) { NotationPage() }
@@ -217,6 +222,18 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
                             })
                             DropdownMenuItem(text = { Text("음표 악보 삭제") }, onClick = { menuOpen = false; askDelete = true })
                         }
+                        if (PianoPack.state is PianoPack.State.Installed) {
+                            DropdownMenuItem(text = { Text("고음질 피아노 지우기") }, onClick = {
+                                menuOpen = false
+                                player.stop()
+                                PianoPack.delete(context)
+                            })
+                        } else {
+                            DropdownMenuItem(text = { Text("고음질 피아노 받기 (약 ${PianoPack.SIZE_MB}MB)") }, onClick = {
+                                menuOpen = false
+                                if (PianoPack.state is PianoPack.State.Downloading) showPack = true else askPack = true
+                            })
+                        }
                     }
                 }
             }
@@ -311,6 +328,64 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
                     )
                 }
             }
+        }
+    }
+
+    // The page asks for the pack again whenever it comes or goes.
+    val pack = PianoPack.state
+    LaunchedEffect(pack is PianoPack.State.Installed) { page.run("window.PianoPlayer && PianoPlayer.packChanged()") }
+
+    if (askPack) {
+        AlertDialog(
+            onDismissRequest = { askPack = false },
+            title = { Text("고음질 피아노 받기") },
+            text = {
+                Text(
+                    "실제 그랜드피아노를 다섯 가지 세기로, 스테레오로 녹음한 소리와 건반을 놓을 때의 소리를 받습니다. " +
+                        "약 ${PianoPack.SIZE_MB}MB이니 Wi-Fi에서 받으세요. 한 번 받으면 인터넷 없이 재생되고, ⋮에서 지울 수 있습니다.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askPack = false
+                    showPack = true
+                    PianoPack.start(context)
+                }) { Text("받기") }
+            },
+            dismissButton = { TextButton(onClick = { askPack = false }) { Text("취소") } },
+        )
+    }
+    if (showPack) {
+        when (pack) {
+            is PianoPack.State.Downloading -> AlertDialog(
+                onDismissRequest = { showPack = false },
+                title = { Text("고음질 피아노 받는 중") },
+                text = {
+                    Column {
+                        LinearProgressIndicator(
+                            progress = { (pack.read.toFloat() / pack.total).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text("${pack.read / 1_000_000} / ${pack.total / 1_000_000}MB · 창을 닫아도 계속 받습니다.")
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showPack = false }) { Text("닫기") } },
+            )
+            is PianoPack.State.Installed -> AlertDialog(
+                onDismissRequest = { showPack = false },
+                title = { Text("고음질 피아노를 받았습니다") },
+                text = { Text("이제 재생하면 고음질 피아노 소리로 연주합니다.") },
+                confirmButton = { TextButton(onClick = { showPack = false }) { Text("확인") } },
+            )
+            is PianoPack.State.Failed -> AlertDialog(
+                onDismissRequest = { showPack = false },
+                title = { Text("고음질 피아노를 받지 못했습니다") },
+                text = { Text(pack.message) },
+                confirmButton = { TextButton(onClick = { showPack = false; PianoPack.start(context) }) { Text("다시 받기") } },
+                dismissButton = { TextButton(onClick = { showPack = false }) { Text("닫기") } },
+            )
+            PianoPack.State.Absent -> LaunchedEffect(Unit) { showPack = false }
         }
     }
 

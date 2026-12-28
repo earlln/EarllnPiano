@@ -8,3 +8,8 @@ piano-samples.js holds recordings from the Salamander Grand Piano V3 by Alexande
 folder salamander): one note every minor third, cut to 5 seconds with a fade and made
 mono MP3. Licensed under Creative Commons Attribution 3.0 (CC BY 3.0):
 https://creativecommons.org/licenses/by/3.0/
+
+The high-quality piano the app can download (piano-hq-<N>.zip, built by
+tools/make-piano-pack.sh) is also the Salamander Grand Piano V3 by Alexander Holm,
+CC BY 3.0, as the npm packages @audio-samples/piano-mp3-velocity* and
+@audio-samples/piano-mp3-release carry it: five velocity layers, cut and re-encoded.

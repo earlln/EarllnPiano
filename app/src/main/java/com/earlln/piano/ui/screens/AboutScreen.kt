@@ -117,7 +117,7 @@ fun AboutScreen(
                     "음표 악보는 Verovio(LGPL-3.0, github.com/rism-digital/verovio)로 그립니다. " +
                         "앱에 수정 없이 포함되어 있으며 assets/notation/ 에서 교체할 수 있습니다. " +
                         "재생하는 피아노 소리는 Alexander Holm의 Salamander Grand Piano 녹음" +
-                        "(CC BY 3.0)을 줄여 담은 것입니다.",
+                        "(CC BY 3.0)을 줄여 담은 것이고, 내려받는 고음질 피아노도 같은 녹음입니다.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }

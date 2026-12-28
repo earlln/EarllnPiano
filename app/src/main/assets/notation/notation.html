@@ -20,7 +20,7 @@
   #ep-preview.ep-top { top: 0; border-top: 0; }
   #ep-preview.ep-bottom { bottom: 0; border-bottom: 0; }
   #ep-preview .ep-label { font: bold 13px sans-serif; color: #1565C0; padding: 2px 10px; }
-  #ep-preview g.ep-target > g.staff > path { stroke: #1E88E5 !important; stroke-width: 30px; }
+  g.ep-target > g.staff > path { stroke: #1E88E5 !important; stroke-width: 30px; }
   #ep-preview svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
 </style>
 <script src="verovio-toolkit-wasm.js"></script>
@@ -37,10 +37,10 @@
 (function () {
   var tk = null, pending = null, last = null, playing = [], timemap = null, meterCache = null;
   // Following the sound: the line being played, and the line a coming jump goes to.
-  var curSys = null, previewFor = null, mapAt = 0, mapMeasure = null;
+  var curSys = null, previewFor = null, jumpTo = null, mapAt = 0, mapMeasure = null;
   var LOOK_QUARTERS = 2;
   var host = window.Notation || { onReady: function () {}, onRendered: function () {}, onTap: function () {}, onError: function () {}, onPlayEnd: function () {} };
-  var prepared = false;
+  var prepared = null;
 
   verovio.module.onRuntimeInitialized = function () {
     tk = new verovio.toolkit();
@@ -260,43 +260,45 @@
     return null;
   }
 
+  /**
+   * Just before a jump to a line off screen, the page goes there ahead of the sound, and
+   * the line still being played stays in view in a band along the bottom, its notes
+   * marked as they sound, until the jump.
+   */
   function lookAhead(ms) {
     var jump = jumpTarget(ms);
-    if (!jump) { if (previewFor && previewFor !== curSys) hidePreview(); return; }
+    if (!jump) { if (previewFor) hidePreview(); return; }
+    if (previewFor === curSys && jumpTo === jump.sys) return;
     var r = jump.sys.getBoundingClientRect();
-    // Already on screen: nothing to show.
+    // Already on screen with the line being played: nothing to move.
     if (r.top >= 0 && r.bottom <= window.innerHeight) { hidePreview(); return; }
-    showPreview(jump.sys, jump.measure, jump.back);
+    showPreview(curSys, jump.measure, jump.back);
+    jumpTo = jump.sys;
+    if (jump.measure) jump.measure.classList.add('ep-target');
+    keepLineInView(jump.sys, true);
   }
 
   function showPreview(sys, measure, back) {
-    if (previewFor === sys) return;
     hidePreview();
     var bb = sys.getBBox(), rr = sys.getBoundingClientRect();
     if (!bb.width || !bb.height) return;
     var ns = 'http://www.w3.org/2000/svg';
     var box = document.createElement('div');
     box.id = 'ep-preview';
-    // Away from the line being played: below it when it is in the top half, else above.
-    var cr = curSys ? curSys.getBoundingClientRect() : null;
-    box.className = cr && (cr.top + cr.bottom) / 2 < window.innerHeight / 2 ? 'ep-bottom' : 'ep-top';
+    box.className = 'ep-bottom';
     var label = document.createElement('div');
     label.className = 'ep-label';
     var id = measure && measure.getAttribute('data-id'), num = id ? parseInt(id.replace(/^m/, ''), 10) : NaN;
-    var where = isNaN(num) ? '여기로' : (num + 1) + '마디로';
-    label.textContent = back ? '↩ ' + where + ' 돌아갑니다' : '↪ ' + where + ' 넘어갑니다';
+    var where = isNaN(num) ? '' : (num + 1) + '마디로 ';
+    label.textContent = '▶ 지금 치는 줄 · 끝나면 위의 ' + where + (back ? '돌아갑니다 ↩' : '넘어갑니다 ↪');
     box.appendChild(label);
     var svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('viewBox', [bb.x, bb.y, bb.width, bb.height].join(' '));
     svg.setAttribute('width', Math.round(rr.width));
     svg.setAttribute('height', Math.round(rr.height));
     var copy = sys.cloneNode(true);
-    var marked = copy.querySelectorAll('.ep-playing, .ep-selected, .ep-start, .ep-problem');
-    for (var i = 0; i < marked.length; i++) marked[i].classList.remove('ep-playing', 'ep-selected', 'ep-start', 'ep-problem');
-    if (id) {
-      var target = copy.querySelector('g.measure[data-id="' + id + '"]');
-      if (target) target.classList.add('ep-target');
-    }
+    var marked = copy.querySelectorAll('.ep-selected, .ep-start, .ep-problem, .ep-target');
+    for (var i = 0; i < marked.length; i++) marked[i].classList.remove('ep-selected', 'ep-start', 'ep-problem', 'ep-target');
     svg.appendChild(copy);
     box.appendChild(svg);
     document.body.appendChild(box);
@@ -306,7 +308,22 @@
   function hidePreview() {
     var old = document.getElementById('ep-preview');
     if (old) old.parentNode.removeChild(old);
+    var targets = document.querySelectorAll('#score g.ep-target');
+    for (var i = 0; i < targets.length; i++) targets[i].classList.remove('ep-target');
     previewFor = null;
+    jumpTo = null;
+  }
+
+  /** Marks the notes sounding in the band too. */
+  function markPreview() {
+    var box = document.getElementById('ep-preview');
+    if (!box) return;
+    var old = box.querySelectorAll('.ep-playing');
+    for (var i = 0; i < old.length; i++) old[i].classList.remove('ep-playing');
+    for (var j = 0; j < playing.length; j++) {
+      var n = box.querySelector('g[data-id="' + playing[j] + '"]');
+      if (n) n.classList.add('ep-playing');
+    }
   }
 
   window.EP = {
@@ -342,7 +359,14 @@
         if (opts.keepScroll) window.scrollTo(0, keep);
         host.onRendered(tk.getPageCount());
         // Ready the piano's notes in the background, so pressing play starts at once.
-        if (!prepared && window.PianoPlayer) { prepared = true; setTimeout(PianoPlayer.prepare, 800); }
+        // Only the notes this score uses are decoded (from the high-quality pack, if any).
+        if (window.PianoPlayer) {
+          clearTimeout(prepared);
+          prepared = setTimeout(function () {
+            var made = EP.sound(1, null, false, true);
+            PianoPlayer.prepare(made && made.midi);
+          }, 800);
+        }
       } catch (err) {
         document.getElementById('score').innerHTML = '';
         document.getElementById('status').textContent = '악보를 그리지 못했습니다.';
@@ -425,7 +449,8 @@
           var n = document.querySelector('#score g[data-id="' + ids[j] + '"]');
           if (n) { n.classList.add('ep-playing'); shown = shown || n; }
         }
-        if (shown && follow !== false) {
+        markPreview();
+        if (shown && follow !== false && !previewFor) {
           var r = shown.getBoundingClientRect();
           // Scrolled away by hand: bring the line back.
           if (r.top < 0 || r.bottom > window.innerHeight) keepLineInView(closestG(shown, 'system') || shown, true);
@@ -437,7 +462,8 @@
         var sys = (m && closestG(m, 'system')) || (playing.length && closestG(document.querySelector('#score g[data-id="' + playing[0] + '"]'), 'system'));
         if (sys && sys !== curSys) {
           curSys = sys;
-          if (previewFor === sys) hidePreview();
+          // The jump has come: the band has done its work.
+          if (previewFor && previewFor !== sys) hidePreview();
           keepLineInView(sys, false);
         }
         lookAhead(ms);

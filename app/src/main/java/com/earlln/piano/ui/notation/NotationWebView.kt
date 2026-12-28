@@ -97,7 +97,8 @@ fun NotationWebView(
     val tap by rememberUpdatedState(onTap)
     val error by rememberUpdatedState(onError)
     var ready by remember { mutableStateOf(false) }
-    val bridge = remember { NotationBridge() }
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val bridge = remember { NotationBridge(appContext) }
     bridge.readyListener = { ready = true }
     bridge.tapListener = { tap(NotationTarget.parse(it)) }
     bridge.errorListener = { error(it) }
@@ -118,6 +119,10 @@ fun NotationWebView(
                 // Nothing to fetch: links and pages other than our own are not followed.
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest) = true
+
+                    // The high-quality piano's notes, from the app's own files.
+                    override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest) =
+                        PianoPack.serve(context, request.url.toString())
                 }
                 addJavascriptInterface(bridge, "Notation")
                 loadUrl("file:///android_asset/notation/notation.html")
@@ -163,7 +168,7 @@ fun NotationWebView(
 }
 
 /** What the drawing page calls back; JavaScript calls arrive off the main thread. */
-class NotationBridge {
+class NotationBridge(private val context: android.content.Context) {
     private val main = Handler(Looper.getMainLooper())
     var readyListener: () -> Unit = {}
     var tapListener: (String) -> Unit = {}
@@ -180,6 +185,10 @@ class NotationBridge {
     fun onRendered(pages: Int) {
         main.post { renderedListener() }
     }
+
+    /** The high-quality piano's manifest, or "" if it is not downloaded. */
+    @JavascriptInterface
+    fun pianoPack(): String = PianoPack.manifest(context)
 
     @JavascriptInterface
     fun onPlayEnd() {
