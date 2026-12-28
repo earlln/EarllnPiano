@@ -48,3 +48,13 @@ jobs:
         with:
           name: test-report
           path: core-music/build/reports/tests/test
+
+  piano-pack:
+    name: High-quality piano pack
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ffmpeg
+        run: command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+      - name: Build the pack
+        run: tools/make-piano-pack.sh dist/piano-hq-1.zip

@@ -116,6 +116,14 @@ jobs:
           echo "path=$TARGET" >> "$GITHUB_OUTPUT"
           ls -l dist
 
+      # The high-quality piano the app downloads on request (see PianoPack.kt): built from
+      # the npm packages of the Salamander Grand Piano and published with every release,
+      # so releases/latest always has it.
+      - name: Build the high-quality piano pack
+        run: |
+          command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+          tools/make-piano-pack.sh dist/piano-hq-1.zip
+
       - name: Extract the release notes for this version
         id: notes
         run: |
@@ -140,5 +148,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: EarllnPiano ${{ steps.version.outputs.name }}
           body_path: release-notes.md
-          files: ${{ steps.apk.outputs.path }}
+          files: |
+            ${{ steps.apk.outputs.path }}
+            dist/piano-hq-1.zip
           fail_on_unmatched_files: true

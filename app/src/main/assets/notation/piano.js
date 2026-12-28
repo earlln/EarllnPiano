@@ -1,12 +1,17 @@
 // Plays a MIDI file with recorded piano notes (Salamander Grand Piano, see NOTICE.txt)
 // through Web Audio, in place of Android's own MIDI synthesizer. The notes come in
-// piano-samples.js, which is loaded the first time something is played.
+// piano-samples.js (one loudness, mono), loaded the first time something is played; or,
+// once the app has downloaded it, from the high-quality pack (five loudnesses, stereo,
+// key-release noises), of which only the notes a score uses are decoded.
 //
 // PianoPlayer.start(midiBase64, fromMs, melody, onEnd) plays from [fromMs] into the file;
 // position() is where playing is, in ms into the file; pause(), resume() and stop().
 // Channel 16 (index 15) of the file is the metronome: it gets a short click, not a note.
 (function () {
   var ctx = null, out = null, buffers = null, loading = null;
+  // The high-quality pack: its manifest (with base, where its files are served), and the
+  // notes decoded from it so far, by "v<layer>/note" and "rel/note".
+  var hq = undefined, hqBuffers = {}, hqLoading = null, hqFailed = false;
   var clickHi = null, clickLo = null;
   var events = [], next = 0, endMs = 0;
   var t0 = 0, from = 0, running = false, pausedAt = null, melodyOn = true;
@@ -50,7 +55,7 @@
           var note = b[p++], vel = b[p++], key = ch * 128 + note;
           if (kind === 0x90 && vel > 0) {
             (open[key] = open[key] || []).push(raw.length);
-            raw.push({ tick: tick, endTick: tick, note: note, vel: vel, ch: ch });
+            raw.push({ tick: tick, endTick: tick, note: note, vel: vel, ch: ch, tr: t });
           } else if (open[key] && open[key].length) {
             raw[open[key].shift()].endTick = tick;
           }
@@ -78,10 +83,37 @@
       return m.ms + (tk - m.tick) * m.us / division / 1000;
     }
     var notes = raw.map(function (r) {
-      return { ms: toMs(r.tick), end: toMs(Math.max(r.endTick, r.tick)), note: r.note, vel: r.vel, ch: r.ch };
+      return { ms: toMs(r.tick), end: toMs(Math.max(r.endTick, r.tick)), note: r.note, vel: r.vel, ch: r.ch, tr: r.tr };
     });
-    notes.sort(function (x, y) { return x.ms - y.ms; });
+    notes.sort(function (x, y) { return x.ms - y.ms || y.note - x.note; });
+    humanize(notes);
     return notes;
+  }
+
+  /**
+   * Scores read from photos carry no loudness marks, so every note comes at one velocity.
+   * Played like a person would: the tune (the top note of the first staff) a little out,
+   * what is under it softer, longer notes leant on a touch, and no two notes quite alike.
+   */
+  function humanize(notes) {
+    var first = null;
+    for (var i = 0; i < notes.length; i++) if (notes[i].ch !== 15 && (first === null || notes[i].tr < first)) first = notes[i].tr;
+    var seed = 7;
+    function wobble() { seed = (seed * 16807) % 2147483647; return (seed / 2147483647) * 2 - 1; }
+    for (var j = 0; j < notes.length; j++) {
+      var e = notes[j];
+      if (e.ch === 15) continue;
+      var top = true;
+      for (var k = j - 1; k >= 0 && notes[k].ms > e.ms - 25; k--) {
+        if (notes[k].ch !== 15 && notes[k].tr === e.tr && notes[k].note > e.note) { top = false; break; }
+      }
+      var v = e.vel;
+      if (e.tr === first && top) v += 4; else v -= 14;
+      var len = e.end - e.ms;
+      if (len > 900) v += 4; else if (len < 200) v -= 4;
+      v += Math.round(wobble() * 5);
+      e.vel = Math.max(24, Math.min(124, v));
+    }
   }
 
   // ---- the sound ----
@@ -159,6 +191,73 @@
     return best;
   }
 
+  // ---- the high-quality pack ----
+
+  /** The pack's manifest, if the app has one installed; asked of the app once. */
+  function pack() {
+    if (hq !== undefined) return hq;
+    hq = null;
+    try {
+      var json = window.Notation && window.Notation.pianoPack ? window.Notation.pianoPack() : '';
+      if (json) hq = JSON.parse(json);
+    } catch (e) { hq = null; }
+    return hq;
+  }
+
+  /** A sampled note near [note], and how far to move it. */
+  function hqNote(note) {
+    var best = hq.notes[0];
+    for (var i = 1; i < hq.notes.length; i++) if (Math.abs(hq.notes[i] - note) < Math.abs(best - note)) best = hq.notes[i];
+    return best;
+  }
+
+  /** The loudness layer recorded nearest [vel]: layer L of sixteen is about velocity 8L. */
+  function hqLayer(vel) {
+    var best = hq.layers[0];
+    for (var i = 1; i < hq.layers.length; i++) if (Math.abs(hq.layers[i] * 8 - vel) < Math.abs(best * 8 - vel)) best = hq.layers[i];
+    return best;
+  }
+
+  function hqKeys(list) {
+    var want = {};
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      if (e.ch === 15) continue;
+      want['v' + hqLayer(e.vel) + '/' + hqNote(e.note)] = true;
+      if (hq.release && e.note >= 21 && e.note <= 108) want['rel/' + e.note] = true;
+    }
+    return Object.keys(want);
+  }
+
+  /** Decodes what [list] needs from the pack, and lets go of what it does not. */
+  function loadHq(list) {
+    var keys = hqKeys(list), keep = {};
+    for (var i = 0; i < keys.length; i++) keep[keys[i]] = true;
+    for (var k in hqBuffers) if (!keep[k]) delete hqBuffers[k];
+    var missing = keys.filter(function (key) { return !hqBuffers[key]; });
+    hqLoading = Promise.all(missing.map(function (key) {
+      return fetch(hq.base + key + '.mp3')
+        .then(function (r) { if (!r.ok) throw new Error(key); return r.arrayBuffer(); })
+        .then(function (b) { return new Promise(function (ok, fail) { ctx.decodeAudioData(b, ok, fail); }); })
+        .then(function (buf) { hqBuffers[key] = buf; });
+    }));
+    return hqLoading;
+  }
+
+  /** Readies the notes [list] needs: from the pack if there is one, else the built-in ones. */
+  function ready(list) {
+    if (pack() && !hqFailed) {
+      return loadHq(list).catch(function () {
+        // A pack that cannot be read: play with the built-in notes instead.
+        hqFailed = true;
+        return load();
+      });
+    }
+    return load();
+  }
+
+  function useHq() { return hq && !hqFailed; }
+
   function sound(e, when) {
     var src = ctx.createBufferSource(), g = ctx.createGain();
     var dur = Math.max(0.05, (e.end - e.ms) / 1000);
@@ -170,17 +269,37 @@
       return;
     }
     if (!melodyOn) return;
-    var s = nearest(e.note);
-    src.buffer = s.buffer;
-    src.playbackRate.value = Math.pow(2, (e.note - s.note) / 12);
-    var level = Math.pow(e.vel / 127, 1.6) * 1.1;
+    var level, damp;
+    var layer = useHq() ? hqLayer(e.vel) : 0, at = useHq() ? hqNote(e.note) : 0;
+    var hqBuf = useHq() ? hqBuffers['v' + layer + '/' + at] : null;
+    if (hqBuf) {
+      src.buffer = hqBuf;
+      src.playbackRate.value = Math.pow(2, (e.note - at) / 12);
+      // The layer is already as loud as it was played; this only evens out the step.
+      level = 0.75 * Math.pow(e.vel / (layer * 8), 0.8);
+      damp = 0.16;
+      var rel = hqBuffers['rel/' + e.note];
+      if (rel) {
+        var rs = ctx.createBufferSource(), rg = ctx.createGain();
+        rs.buffer = rel; rg.gain.value = 0.35 * (e.vel / 127);
+        rs.connect(rg); rg.connect(out);
+        rs.start(when + dur);
+      }
+    } else {
+      if (!buffers) return;
+      var s = nearest(e.note);
+      src.buffer = s.buffer;
+      src.playbackRate.value = Math.pow(2, (e.note - s.note) / 12);
+      level = Math.pow(e.vel / 127, 1.6) * 1.1;
+      damp = 0.1;
+    }
     g.gain.setValueAtTime(level, when);
     // Let go when the note ends: the string is damped over a short moment.
-    g.gain.setTargetAtTime(0, when + dur, 0.1);
+    g.gain.setTargetAtTime(0, when + dur, damp);
     src.connect(g); g.connect(out);
     src.start(when);
-    src.stop(when + dur + 0.8);
-    var item = { src: src, gain: g, stop: when + dur + 0.8 };
+    src.stop(when + dur + 1.2);
+    var item = { src: src, gain: g, stop: when + dur + 1.2 };
     sounding.push(item);
     src.onended = function () { var i = sounding.indexOf(item); if (i >= 0) sounding.splice(i, 1); };
   }
@@ -237,15 +356,22 @@
   function whenLoaded() {
     var token = {};
     api._token = token;
-    if (buffers) { begin(pausedAt); return Promise.resolve(); }
-    return load().then(function () {
+    return ready(events).then(function () {
       if (api._token === token && pausedAt !== null) begin(pausedAt);
     });
   }
 
   var api = {
+    /** The app downloaded or removed the high-quality pack: ask for it again on next play. */
+    packChanged: function () { hq = undefined; hqBuffers = {}; hqFailed = false; },
+
     /** Loads the recorded notes ahead of time, so the first play starts at once. */
-    prepare: function () { try { setUp(); load(); } catch (e) { /* tried again on play */ } },
+    prepare: function (midi) {
+      try {
+        setUp();
+        ready(midi ? readMidi(bytes(midi)) : []);
+      } catch (e) { /* tried again on play */ }
+    },
 
     start: function (midi, fromMs, melody, done) {
       api.stop();
