@@ -14,6 +14,14 @@
   /* Where playing starts, and the notes sounding now. */
   g.ep-start > g.staff > path { stroke: #1E88E5 !important; }
   g.ep-playing, g.ep-playing * { fill: #E65100 !important; stroke: #E65100 !important; }
+  /* The line a repeat or D.S. goes back to, floated in view just before the jump. */
+  #ep-preview { position: fixed; left: 0; right: 0; z-index: 5; background: #fff; pointer-events: none;
+    box-shadow: 0 0 10px rgba(0,0,0,.35); border: 2px solid #1E88E5; padding: 2px 0 4px; }
+  #ep-preview.ep-top { top: 0; border-top: 0; }
+  #ep-preview.ep-bottom { bottom: 0; border-bottom: 0; }
+  #ep-preview .ep-label { font: bold 13px sans-serif; color: #1565C0; padding: 2px 10px; }
+  #ep-preview g.ep-target > g.staff > path { stroke: #1E88E5 !important; stroke-width: 30px; }
+  #ep-preview svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
 </style>
 <script src="verovio-toolkit-wasm.js"></script>
 </head>
@@ -27,6 +35,9 @@
 // leaves the device.
 (function () {
   var tk = null, pending = null, last = null, playing = [], timemap = null, meterCache = null;
+  // Following the sound: the line being played, and the line a coming jump goes to.
+  var curSys = null, previewFor = null, mapAt = 0, mapMeasure = null;
+  var LOOK_QUARTERS = 2;
   var host = window.Notation || { onReady: function () {}, onRendered: function () {}, onTap: function () {}, onError: function () {} };
 
   verovio.module.onRuntimeInitialized = function () {
@@ -52,7 +63,7 @@
 
   /** The first drawn element of class [cls] whose box, grown by [pad] pixels, holds the point. */
   function within(x, y, cls, pad) {
-    var all = document.querySelectorAll('g.' + cls);
+    var all = document.querySelectorAll('#score g.' + cls);
     for (var i = 0; i < all.length; i++) {
       var r = all[i].getBoundingClientRect();
       if (x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad) return all[i];
@@ -63,7 +74,7 @@
   /** The note nearest to a tap that hit nothing, if one is close enough. */
   function nearestNote(x, y) {
     var best = null, bestD = 40 * 40;
-    var notes = document.querySelectorAll('g.note');
+    var notes = document.querySelectorAll('#score g.note');
     for (var i = 0; i < notes.length; i++) {
       var r = notes[i].getBoundingClientRect();
       var cx = Math.max(r.left, Math.min(x, r.right)), cy = Math.max(r.top, Math.min(y, r.bottom));
@@ -190,6 +201,112 @@
     return btoa(out);
   }
 
+  function lines() { return document.querySelectorAll('#score g.system'); }
+  function lineIndex(sys) {
+    var all = lines();
+    for (var i = 0; i < all.length; i++) if (all[i] === sys) return i;
+    return -1;
+  }
+
+  /**
+   * Puts [sys] near the top when it, or the line after it, is not wholly in view: a little
+   * of the line before stays above, and the next line shows below before it is reached.
+   */
+  function keepLineInView(sys, force) {
+    var h = window.innerHeight, r = sys.getBoundingClientRect();
+    var all = lines(), next = all[lineIndex(sys) + 1];
+    var bottom = next ? next.getBoundingClientRect().bottom : r.bottom;
+    if (!force && r.top >= 0 && bottom <= h) return;
+    var lead = Math.round(h * 0.12);
+    window.scrollTo({ top: Math.max(0, window.scrollY + r.top - lead), behavior: 'smooth' });
+  }
+
+  function measureEl(id) {
+    return id ? document.querySelector('#score g.measure[data-id="' + id.replace(/-rend\d+$/, '') + '"]') : null;
+  }
+
+  /** Moves the pointer into the timemap to [ms], keeping the measure being played (rests too). */
+  function advance(ms) {
+    if (!timemap || !timemap.length) return;
+    if (mapAt >= timemap.length || timemap[mapAt].tstamp > ms) { mapAt = 0; mapMeasure = timemap[0].measureOn || null; }
+    while (mapAt + 1 < timemap.length && timemap[mapAt + 1].tstamp <= ms) {
+      mapAt++;
+      if (timemap[mapAt].measureOn) mapMeasure = timemap[mapAt].measureOn;
+    }
+  }
+
+  /**
+   * Where playing jumps within the next couple of beats, if it jumps to a line other than
+   * this one or the next: a repeat, a D.S. or a second ending. Read from the measures the
+   * sound starts, so a jump onto a rest is seen as well.
+   */
+  function jumpTarget(ms) {
+    if (!timemap || !timemap.length || !curSys) return null;
+    // Where in the music [ms] is, in quarters: between two entries of the map the beats go
+    // on at the pace from one to the next (a long note has no entries of its own).
+    var e = timemap[mapAt], f = timemap[mapAt + 1], q = e.qstamp || 0;
+    if (f && f.tstamp > e.tstamp) q += (ms - e.tstamp) * (f.qstamp - e.qstamp) / (f.tstamp - e.tstamp);
+    var here = lineIndex(curSys), until = q + LOOK_QUARTERS;
+    for (var i = mapAt + 1; i < timemap.length && timemap[i].qstamp <= until; i++) {
+      var m = measureEl(timemap[i].measureOn);
+      var sys = m && closestG(m, 'system');
+      if (!sys || sys === curSys) continue;
+      var at = lineIndex(sys);
+      if (at === here + 1) return null;
+      return { sys: sys, measure: m, back: at < here };
+    }
+    return null;
+  }
+
+  function lookAhead(ms) {
+    var jump = jumpTarget(ms);
+    if (!jump) { if (previewFor && previewFor !== curSys) hidePreview(); return; }
+    var r = jump.sys.getBoundingClientRect();
+    // Already on screen: nothing to show.
+    if (r.top >= 0 && r.bottom <= window.innerHeight) { hidePreview(); return; }
+    showPreview(jump.sys, jump.measure, jump.back);
+  }
+
+  function showPreview(sys, measure, back) {
+    if (previewFor === sys) return;
+    hidePreview();
+    var bb = sys.getBBox(), rr = sys.getBoundingClientRect();
+    if (!bb.width || !bb.height) return;
+    var ns = 'http://www.w3.org/2000/svg';
+    var box = document.createElement('div');
+    box.id = 'ep-preview';
+    // Away from the line being played: below it when it is in the top half, else above.
+    var cr = curSys ? curSys.getBoundingClientRect() : null;
+    box.className = cr && (cr.top + cr.bottom) / 2 < window.innerHeight / 2 ? 'ep-bottom' : 'ep-top';
+    var label = document.createElement('div');
+    label.className = 'ep-label';
+    var id = measure && measure.getAttribute('data-id'), num = id ? parseInt(id.replace(/^m/, ''), 10) : NaN;
+    var where = isNaN(num) ? '여기로' : (num + 1) + '마디로';
+    label.textContent = back ? '↩ ' + where + ' 돌아갑니다' : '↪ ' + where + ' 넘어갑니다';
+    box.appendChild(label);
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', [bb.x, bb.y, bb.width, bb.height].join(' '));
+    svg.setAttribute('width', Math.round(rr.width));
+    svg.setAttribute('height', Math.round(rr.height));
+    var copy = sys.cloneNode(true);
+    var marked = copy.querySelectorAll('.ep-playing, .ep-selected, .ep-start, .ep-problem');
+    for (var i = 0; i < marked.length; i++) marked[i].classList.remove('ep-playing', 'ep-selected', 'ep-start', 'ep-problem');
+    if (id) {
+      var target = copy.querySelector('g.measure[data-id="' + id + '"]');
+      if (target) target.classList.add('ep-target');
+    }
+    svg.appendChild(copy);
+    box.appendChild(svg);
+    document.body.appendChild(box);
+    previewFor = sys;
+  }
+
+  function hidePreview() {
+    var old = document.getElementById('ep-preview');
+    if (old) old.parentNode.removeChild(old);
+    previewFor = null;
+  }
+
   window.EP = {
     /** Draws [xml] about [opts.width] CSS pixels wide at [opts.zoom] (1 = normal). */
     render: function (xml, opts) {
@@ -210,6 +327,10 @@
         document.getElementById('score').innerHTML = out;
         document.getElementById('status').textContent = '';
         last = opts;
+        curSys = null;
+        mapAt = 0;
+        mapMeasure = null;
+        hidePreview();
         timemap = null;
         meterCache = null;
         playing = [];
@@ -227,14 +348,14 @@
 
     /** Marks what is selected: {kind:'note', id} | {kind:'harm'|'dir', measure, ordinal} | {kind:'keySig', measure}. */
     select: function (sel, reveal) {
-      var old = document.querySelectorAll('g.ep-selected');
+      var old = document.querySelectorAll('#score g.ep-selected');
       for (var i = 0; i < old.length; i++) old[i].classList.remove('ep-selected');
       if (!sel) return;
       var el = null;
       if (sel.kind === 'note') {
-        el = document.querySelector('g.note[data-id="' + sel.id + '"]');
+        el = document.querySelector('#score g.note[data-id="' + sel.id + '"]');
       } else {
-        var m = document.querySelector('g.measure[data-id="' + sel.measure + '"]');
+        var m = document.querySelector('#score g.measure[data-id="' + sel.measure + '"]');
         if (m && sel.kind === 'keySig') el = m.querySelector('g.keySig');
         else if (m) el = m.querySelectorAll('g.' + sel.kind)[sel.ordinal || 0] || null;
       }
@@ -259,6 +380,8 @@
       tk.setOptions({ midiTempoAdjustment: adjust || 1 });
       var midi = tk.renderToMIDI();
       timemap = tk.renderToTimemap({ includeMeasures: true });
+      mapAt = 0;
+      mapMeasure = null;
       if (metronome || melody === false) {
         try { midi = withClicks(midi, metronome ? beats(timemap) : [], melody !== false); } catch (e) { /* the plain sound rather than none */ }
       }
@@ -273,46 +396,64 @@
       return { midi: midi, base: (first.tempo || 120) / (adjust || 1), total: end.tstamp || 0, start: start };
     },
 
-    /** Marks the notes sounding [ms] into the sound last made, keeping them in view; -1 clears. */
+    /**
+     * Marks the notes sounding [ms] into the sound last made, keeping them in view; -1 clears.
+     * The page turns a line at a time as playing reaches it, so the line after is always in
+     * view; just before a repeat or D.S. jumps away, the line it goes to floats in view too.
+     */
     playAt: function (ms, follow) {
       var ids = [];
       if (ms >= 0 && tk) {
         var at = tk.getElementsAtTime(Math.round(ms)) || {};
         ids = (at.notes || []).map(function (id) { return id.replace(/-rend\d+$/, ''); });
       }
+      if (ms < 0) { curSys = null; hidePreview(); }
       var key = ids.join(' ');
-      if (key === playing.join(' ')) return;
-      for (var i = 0; i < playing.length; i++) {
-        var o = document.querySelector('g.note[data-id="' + playing[i] + '"]');
-        if (o) o.classList.remove('ep-playing');
+      if (key !== playing.join(' ')) {
+        for (var i = 0; i < playing.length; i++) {
+          var o = document.querySelector('#score g.note[data-id="' + playing[i] + '"]');
+          if (o) o.classList.remove('ep-playing');
+        }
+        playing = ids;
+        var shown = null;
+        for (var j = 0; j < ids.length; j++) {
+          var n = document.querySelector('#score g.note[data-id="' + ids[j] + '"]');
+          if (n) { n.classList.add('ep-playing'); shown = shown || n; }
+        }
+        if (shown && follow !== false) {
+          var r = shown.getBoundingClientRect();
+          // Scrolled away by hand: bring the line back.
+          if (r.top < 0 || r.bottom > window.innerHeight) keepLineInView(closestG(shown, 'system') || shown, true);
+        }
       }
-      playing = ids;
-      var shown = null;
-      for (var j = 0; j < ids.length; j++) {
-        var n = document.querySelector('g.note[data-id="' + ids[j] + '"]');
-        if (n) { n.classList.add('ep-playing'); shown = shown || n; }
-      }
-      if (shown && follow !== false) {
-        var r = shown.getBoundingClientRect();
-        if (r.top < 40 || r.bottom > window.innerHeight - 40) window.scrollBy({ top: r.top - window.innerHeight / 3, behavior: 'smooth' });
+      if (ms >= 0 && follow !== false) {
+        advance(ms);
+        var m = measureEl(mapMeasure);
+        var sys = (m && closestG(m, 'system')) || (playing.length && closestG(document.querySelector('#score g.note[data-id="' + playing[0] + '"]'), 'system'));
+        if (sys && sys !== curSys) {
+          curSys = sys;
+          if (previewFor === sys) hidePreview();
+          keepLineInView(sys, false);
+        }
+        lookAhead(ms);
       }
     },
 
     /** Marks the measure playing starts from (an id such as "m3"), or none. */
     markStart: function (id) {
-      var old = document.querySelectorAll('g.ep-start');
+      var old = document.querySelectorAll('#score g.ep-start');
       for (var i = 0; i < old.length; i++) old[i].classList.remove('ep-start');
       if (!id) return;
-      var m = document.querySelector('g.measure[data-id="' + id + '"]');
+      var m = document.querySelector('#score g.measure[data-id="' + id + '"]');
       if (m) m.classList.add('ep-start');
     },
 
     /** Outlines the measures whose notes do not add up (ids such as "m3"). */
     problems: function (ids) {
-      var old = document.querySelectorAll('g.ep-problem');
+      var old = document.querySelectorAll('#score g.ep-problem');
       for (var i = 0; i < old.length; i++) old[i].classList.remove('ep-problem');
       for (var j = 0; j < ids.length; j++) {
-        var m = document.querySelector('g.measure[data-id="' + ids[j] + '"]');
+        var m = document.querySelector('#score g.measure[data-id="' + ids[j] + '"]');
         if (m) m.classList.add('ep-problem');
       }
     }
