@@ -1,17 +1,10 @@
 package com.earlln.piano.ui.notation
 
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.MediaPlayer
-import android.util.Base64
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
-import java.io.File
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
@@ -32,12 +25,12 @@ data class PlaybackState(
 )
 
 /**
- * Plays what the [page] draws, through Android's own MIDI synthesizer (a piano sound),
- * and marks the notes as they sound. The sound is made from the drawn score, so a score
- * viewed in another key plays in that key, with its repeats played out.
+ * Plays what the [page] draws with a recorded grand piano (played inside the page, see
+ * piano.js), and marks the notes and rests as they go by. The sound is made from the drawn
+ * score, so a score viewed in another key plays in that key, with its repeats played out.
  */
 class NotationPlayer(
-    private val context: Context,
+    context: Context,
     private val page: NotationPage,
     private val scope: CoroutineScope,
     private val onState: (PlaybackState) -> Unit,
@@ -53,45 +46,41 @@ class NotationPlayer(
             onState(value)
         }
 
-    private var player: MediaPlayer? = null
-    private var ticker: Job? = null
-    /** Tempo scale of the sound in [player]. */
+    /** Tempo scale of the sound being played. */
     private var adjust = 1.0
-    /** Paused, then the tempo changed: where to go on from, in the new sound's ms. */
+    /** Paused, then the sound must be made anew (tempo or settings changed): where to go on from. */
     private var resumeAt: Int? = null
+
+    init {
+        // Played to the end.
+        page.onPlayEnd = { stop() }
+    }
 
     /** Plays from the start of [startMeasure] (0-based; null: the beginning), or goes on after a pause. */
     fun play(startMeasure: Int?) {
-        val p = player
         val resume = resumeAt
         if (state.paused && resume != null) {
             resumeAt = null
             scope.launch { startAt(null, resume) }
             return
         }
-        if (p != null && state.paused) {
-            p.start()
+        if (state.paused) {
+            page.run("EP.resumeSound()")
             state = state.copy(playing = true, paused = false)
-            tick()
             return
         }
         scope.launch { startAt(startMeasure, null) }
     }
 
     fun pause() {
-        val p = player ?: return
-        if (!p.isPlaying) return
-        p.pause()
-        ticker?.cancel()
+        if (!state.playing) return
+        page.run("EP.pauseSound()")
         state = state.copy(playing = false, paused = true)
     }
 
     fun stop() {
         resumeAt = null
-        ticker?.cancel()
-        player?.release()
-        player = null
-        page.run("EP.playAt(-1)")
+        page.run("EP.stopSound(); EP.playAt(-1)")
         state = state.copy(playing = false, paused = false)
     }
 
@@ -99,18 +88,15 @@ class NotationPlayer(
     fun setTempo(bpm: Int?) {
         val base = state.baseBpm
         state = state.copy(bpm = bpm)
-        val p = player ?: return
-        if (base == null) return
-        // Carry on from the same place in the music, at the new speed.
-        val at = ((p.currentPosition * adjust) / ((bpm ?: base).toDouble() / base)).roundToInt()
-        if (p.isPlaying) {
-            scope.launch { startAt(null, at) }
-        } else {
-            // Paused: go on from the same place, at the new speed, when played again.
-            ticker?.cancel()
-            p.release()
-            player = null
-            resumeAt = at
+        if (base == null || !(state.playing || state.paused)) return
+        val next = (bpm ?: base).toDouble() / base
+        scope.launch {
+            // Carry on from the same place in the music, at the new speed.
+            val now = position() ?: return@launch
+            val at = (now * adjust / next).roundToInt()
+            // Paused: the place kept is now in the new speed's time.
+            if (state.paused) adjust = next
+            goOnFrom(at)
         }
     }
 
@@ -130,89 +116,56 @@ class NotationPlayer(
 
     /** Makes the sound again, from the same place, as the settings now are. */
     private fun remake() {
-        val p = player ?: return
-        val at = p.currentPosition
-        if (p.isPlaying) {
-            scope.launch { startAt(null, at) }
-        } else {
+        if (!(state.playing || state.paused)) return
+        scope.launch {
+            val now = position() ?: return@launch
+            goOnFrom(now)
+        }
+    }
+
+    private suspend fun goOnFrom(at: Int) {
+        if (state.playing) {
+            startAt(null, at)
+        } else if (state.paused) {
             // Paused: the new sound is made when played again, from the same place.
-            ticker?.cancel()
-            p.release()
-            player = null
             resumeAt = at
         }
+    }
+
+    /** Where playing stands, in ms into the sound; null if nothing is playing or paused. */
+    private suspend fun position(): Int? {
+        resumeAt?.let { return it }
+        return evaluate("EP.soundAt()").toDoubleOrNull()?.roundToInt()?.takeIf { it >= 0 }
     }
 
     /** The drawing changed: what was made from the old one no longer fits. */
     fun invalidate() = stop()
 
     fun release() {
-        ticker?.cancel()
-        player?.release()
-        player = null
+        page.run("EP.stopSound()")
+        page.onPlayEnd = null
     }
 
     private suspend fun startAt(startMeasure: Int?, atMs: Int?) {
-        ticker?.cancel()
-        player?.release()
-        player = null
         val base = state.baseBpm
         val wanted = state.bpm
-        adjust = if (base != null && wanted != null) wanted.toDouble() / base else 1.0
+        val scale = if (base != null && wanted != null) wanted.toDouble() / base else 1.0
         val measure = startMeasure?.let { JSONObject.quote("m$it") } ?: "null"
-        val json = evaluate("EP.sound($adjust, $measure, ${state.metronome}, ${state.melody})")
+        val json = evaluate("EP.startSound($scale, $measure, ${state.metronome}, ${state.melody}, ${atMs ?: "null"})")
         val sound = runCatching { JSONObject(json) }.getOrNull()
         if (sound == null) {
             state = state.copy(playing = false, paused = false, error = "아직 악보를 그리는 중입니다.")
             return
         }
-        val bytes = Base64.decode(sound.getString("midi"), Base64.DEFAULT)
+        adjust = scale
         val ownBpm = sound.optDouble("base", 120.0).roundToInt()
         if (base == null && wanted != null && ownBpm > 0) {
             // First play with a tempo chosen before the score's own was known: make it again.
             state = state.copy(baseBpm = ownBpm)
             return startAt(startMeasure, atMs)
         }
-        val file = File(context.cacheDir, "notation-play.mid").apply { writeBytes(bytes) }
-        val from = atMs ?: sound.optInt("start", 0)
-        val p = try {
-            MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build(),
-                )
-                setDataSource(file.path)
-                prepare()
-                if (from > 0) seekTo(from)
-                setOnCompletionListener { stop() }
-                start()
-            }
-        } catch (e: Exception) {
-            state = state.copy(playing = false, paused = false, error = "소리를 낼 수 없습니다: ${e.message}")
-            return
-        }
-        player = p
+        resumeAt = null
         state = state.copy(playing = true, paused = false, baseBpm = base ?: ownBpm, error = null)
-        tick()
-    }
-
-    /** Keeps the marked notes with the sound. */
-    private fun tick() {
-        ticker?.cancel()
-        ticker = scope.launch {
-            var last = -1
-            while (isActive) {
-                val p = player ?: break
-                val ms = runCatching { p.currentPosition }.getOrDefault(-1)
-                if (ms >= 0 && ms != last) {
-                    last = ms
-                    page.run("EP.playAt($ms)")
-                }
-                delay(40)
-            }
-        }
     }
 
     private companion object {

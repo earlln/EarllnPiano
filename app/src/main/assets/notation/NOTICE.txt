@@ -2,3 +2,9 @@ verovio-toolkit-wasm.js is Verovio 6.4.1, the npm package "verovio", included un
 Verovio is licensed under the GNU Lesser General Public License v3.0 (LGPL-3.0-only).
 Source code: https://github.com/rism-digital/verovio
 License text: https://www.gnu.org/licenses/lgpl-3.0.txt
+
+piano-samples.js holds recordings from the Salamander Grand Piano V3 by Alexander Holm
+(a Yamaha C5), taken from the Tone.js audio collection (github.com/Tonejs/audio,
+folder salamander): one note every minor third, cut to 5 seconds with a fade and made
+mono MP3. Licensed under Creative Commons Attribution 3.0 (CC BY 3.0):
+https://creativecommons.org/licenses/by/3.0/

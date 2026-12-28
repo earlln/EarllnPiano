@@ -59,6 +59,8 @@ sealed interface NotationTarget {
 class NotationPage {
     internal var view: WebView? = null
     internal var ready = false
+    /** Called when the sound started by the page has played to its end. */
+    var onPlayEnd: (() -> Unit)? = null
 
     /** Runs [js] in the page; [result] gets its value as JSON ("null" if none, or no page). */
     fun run(js: String, result: ((String) -> Unit)? = null) {
@@ -100,6 +102,7 @@ fun NotationWebView(
     bridge.tapListener = { tap(NotationTarget.parse(it)) }
     bridge.errorListener = { error(it) }
     bridge.renderedListener = { rendered() }
+    bridge.playEndListener = { page?.onPlayEnd?.invoke() }
     var webView by remember { mutableStateOf<WebView?>(null) }
 
     AndroidView(
@@ -110,6 +113,8 @@ fun NotationWebView(
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 settings.setSupportZoom(false)
+                // The piano is played by the page itself, when play is pressed in the app.
+                settings.mediaPlaybackRequiresUserGesture = false
                 // Nothing to fetch: links and pages other than our own are not followed.
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest) = true
@@ -164,6 +169,7 @@ class NotationBridge {
     var tapListener: (String) -> Unit = {}
     var errorListener: (String) -> Unit = {}
     var renderedListener: () -> Unit = {}
+    var playEndListener: () -> Unit = {}
 
     @JavascriptInterface
     fun onReady() {
@@ -173,6 +179,11 @@ class NotationBridge {
     @JavascriptInterface
     fun onRendered(pages: Int) {
         main.post { renderedListener() }
+    }
+
+    @JavascriptInterface
+    fun onPlayEnd() {
+        main.post { playEndListener() }
     }
 
     @JavascriptInterface
