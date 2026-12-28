@@ -1,8 +1,8 @@
 // Plays a MIDI file with recorded piano notes (Salamander Grand Piano, see NOTICE.txt)
 // through Web Audio, in place of Android's own MIDI synthesizer. The notes come in
 // piano-samples.js (one loudness, mono), loaded the first time something is played; or,
-// once the app has downloaded it, from the high-quality pack (five loudnesses, stereo,
-// key-release noises), of which only the notes a score uses are decoded.
+// once the app has downloaded it, from the high-quality pack (five loudnesses, stereo),
+// of which only the notes a score uses are decoded.
 //
 // PianoPlayer.start(midiBase64, fromMs, melody, onEnd) plays from [fromMs] into the file;
 // position() is where playing is, in ms into the file; pause(), resume() and stop().
@@ -10,7 +10,7 @@
 (function () {
   var ctx = null, out = null, buffers = null, loading = null;
   // The high-quality pack: its manifest (with base, where its files are served), and the
-  // notes decoded from it so far, by "v<layer>/note" and "rel/note".
+  // notes decoded from it so far, by "v<layer>/note".
   var hq = undefined, hqBuffers = {}, hqLoading = null, hqFailed = false;
   var clickHi = null, clickLo = null;
   var events = [], next = 0, endMs = 0;
@@ -224,7 +224,8 @@
       var e = list[i];
       if (e.ch === 15) continue;
       want['v' + hqLayer(e.vel) + '/' + hqNote(e.note)] = true;
-      if (hq.release && e.note >= 21 && e.note <= 108) want['rel/' + e.note] = true;
+      // The pack's key-release noises are not played: recorded far louder than the notes,
+      // they came out as a swish after every note.
     }
     return Object.keys(want);
   }
@@ -278,13 +279,6 @@
       // The layer is already as loud as it was played; this only evens out the step.
       level = 0.75 * Math.pow(e.vel / (layer * 8), 0.8);
       damp = 0.16;
-      var rel = hqBuffers['rel/' + e.note];
-      if (rel) {
-        var rs = ctx.createBufferSource(), rg = ctx.createGain();
-        rs.buffer = rel; rg.gain.value = 0.35 * (e.vel / 127);
-        rs.connect(rg); rg.connect(out);
-        rs.start(when + dur);
-      }
     } else {
       if (!buffers) return;
       var s = nearest(e.note);
