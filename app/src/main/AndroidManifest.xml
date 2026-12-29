@@ -48,6 +48,7 @@
             android:exported="true"
             android:label="@string/app_name"
             android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:theme="@style/Theme.PianoCode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
