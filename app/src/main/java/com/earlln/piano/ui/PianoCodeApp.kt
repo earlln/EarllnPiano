@@ -237,13 +237,13 @@ private fun AppNavHost(
             HomeScreen(
                 contentPadding = contentPadding,
                 onNavigate = onGo,
-                onOpenScore = { navController.navigate(Routes.score(it.id)) },
+                onOpenScore = { navController.navigate(openRoute(it)) },
             )
         }
         composable(Destination.LIBRARY.route) {
             LibraryScreen(
                 contentPadding = contentPadding,
-                onOpen = { navController.navigate(Routes.score(it.id)) },
+                onOpen = { navController.navigate(openRoute(it)) },
                 onConnect = { onGo(Destination.REPO) },
                 onBatchRead = { mode, ids ->
                     BatchRequest.ids = ids
@@ -301,7 +301,11 @@ private fun AppNavHost(
                 scoreId = entry.arguments?.getString("id").orEmpty(),
                 startPage = entry.arguments?.getInt("page") ?: 0,
                 onBack = { navController.popBackStack() },
-                onOpenNotation = { navController.navigate(Routes.notation(entry.arguments?.getString("id").orEmpty())) },
+                onOpenNotation = {
+                    // Came here from the notes: go back to them rather than open them again.
+                    if (navController.previousBackStackEntry?.destination?.route == Routes.NOTATION) navController.popBackStack()
+                    else navController.navigate(Routes.notation(entry.arguments?.getString("id").orEmpty()))
+                },
             )
         }
         composable(
@@ -311,6 +315,10 @@ private fun AppNavHost(
             NotationScreen(
                 scoreId = entry.arguments?.getString("id").orEmpty(),
                 onBack = { navController.popBackStack() },
+                onOpenOriginal = {
+                    if (navController.previousBackStackEntry?.destination?.route == Routes.SCORE) navController.popBackStack()
+                    else navController.navigate(Routes.score(entry.arguments?.getString("id").orEmpty()))
+                },
             )
         }
         composable(
@@ -390,3 +398,7 @@ private fun AppNavHost(
         }
     }
 }
+
+/** A score opens as notes when it has them, else as its pages (the original). */
+private fun openRoute(score: com.earlln.piano.library.Score): String =
+    if (score.notation != null) Routes.notation(score.id) else Routes.score(score.id)

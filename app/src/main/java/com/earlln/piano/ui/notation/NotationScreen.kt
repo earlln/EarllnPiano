@@ -94,6 +94,9 @@ import com.earlln.piano.library.Score
 import com.earlln.piano.ui.components.ChordRow
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.widthIn
 
 private val Bar = Color(0xFF202124)
 private val BarText = Color(0xFFEEEEEE)
@@ -104,7 +107,7 @@ private val BarText = Color(0xFFEEEEEE)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NotationScreen(scoreId: String, onBack: () -> Unit) {
+fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Unit = {}) {
     val library by ScoreLibrary.state.collectAsState()
     val score = library.scores.firstOrNull { it.id == scoreId }
     val vm: NotationViewModel = viewModel(key = "notation-$scoreId")
@@ -195,19 +198,41 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit) {
                     }
                     TextButton(onClick = { leave() }) { Text("완료", color = BarText) }
                 } else if (vm.score != null) {
+                    val moved = Math.floorMod(shift, 12) != 0
                     TextButton(onClick = { shift = Math.floorMod(shift - 1, 12); ScoreLibrary.setShift(scoreId, shift) }) { Text("−1", color = BarText) }
+                    // Back to the key it is written in.
+                    TextButton(
+                        onClick = { shift = 0; ScoreLibrary.setShift(scoreId, 0) },
+                        enabled = moved,
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        modifier = Modifier.widthIn(min = 36.dp),
+                    ) { Text("0", color = if (moved) Color(0xFF8AB4F8) else Color(0xFF777777), fontWeight = FontWeight.Bold) }
                     TextButton(onClick = { shift = Math.floorMod(shift + 1, 12); ScoreLibrary.setShift(scoreId, shift) }) { Text("+1", color = BarText) }
-                    IconButton(onClick = { zoom = (zoom - 0.15f).coerceAtLeast(0.6f) }) { Icon(Icons.Filled.ZoomOut, "작게") }
-                    IconButton(onClick = { zoom = (zoom + 0.15f).coerceAtMost(2f) }) { Icon(Icons.Filled.ZoomIn, "크게") }
                     IconButton(onClick = { player.stop(); vm.setEditing(true) }) { Icon(Icons.Filled.Edit, "고치기") }
                 }
                 Box {
                     IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, "더보기") }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        if (!state.editing && Math.floorMod(shift, 12) != 0) {
-                            DropdownMenuItem(text = { Text("원래 키로") }, onClick = {
-                                menuOpen = false; shift = 0; ScoreLibrary.setShift(scoreId, 0)
-                            })
+                        DropdownMenuItem(
+                            text = { Text("원본 악보 보기") },
+                            leadingIcon = { Icon(Icons.Filled.Image, null) },
+                            onClick = { menuOpen = false; player.stop(); onOpenOriginal() },
+                        )
+                        if (!state.editing) {
+                            // The menu stays open, to tap again and again.
+                            DropdownMenuItem(
+                                text = { Text("크게") },
+                                leadingIcon = { Icon(Icons.Filled.ZoomIn, null) },
+                                enabled = zoom < 2f,
+                                onClick = { zoom = (zoom + 0.15f).coerceAtMost(2f) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("작게") },
+                                leadingIcon = { Icon(Icons.Filled.ZoomOut, null) },
+                                enabled = zoom > 0.6f,
+                                onClick = { zoom = (zoom - 0.15f).coerceAtLeast(0.6f) },
+                            )
+                            HorizontalDivider()
                         }
                         DropdownMenuItem(text = { Text("MusicXML 파일로 바꾸기") }, onClick = {
                             menuOpen = false
