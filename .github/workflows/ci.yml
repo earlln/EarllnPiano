@@ -41,6 +41,8 @@ jobs:
           name: EarllnPiano-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          # Kept briefly: releases carry the real APKs, and old ones fill the storage quota.
+          retention-days: 3
 
       - name: Upload test report
         if: failure()

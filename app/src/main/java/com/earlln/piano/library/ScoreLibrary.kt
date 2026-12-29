@@ -175,6 +175,29 @@ object ScoreLibrary {
         rebuild()
     }
 
+    // --- notes being read ----------------------------------------------------
+
+    /**
+     * Whether the score repository's note reading (its omr.yml workflow, run when pages are
+     * pushed) is at work on the score [id] now: a run waiting or running for a push that
+     * names it, or one started by hand. Null when it cannot be told (no repository, a token
+     * without access to Actions, no network).
+     */
+    suspend fun readingNotes(id: String): Boolean? = withContext(Dispatchers.IO) {
+        val config = config()?.takeIf { it.isComplete } ?: return@withContext null
+        runCatching {
+            val runs = GitHubApi(config).json("/repos/${config.repo}/actions/workflows/omr.yml/runs?per_page=10")
+                .optJSONArray("workflow_runs") ?: return@runCatching false
+            (0 until runs.length()).map { runs.getJSONObject(it) }.any { run ->
+                run.optString("status") in setOf("queued", "in_progress", "waiting", "pending", "requested") &&
+                    (
+                        run.optString("event") == "workflow_dispatch" ||
+                            run.optJSONObject("head_commit")?.optString("message").orEmpty().contains(id)
+                        )
+            }
+        }.getOrNull()
+    }
+
     // --- sync ----------------------------------------------------------------
 
     /** Fetches the latest list. Errors land in [state] rather than being thrown. */
