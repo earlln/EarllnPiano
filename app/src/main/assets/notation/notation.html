@@ -6,6 +6,7 @@
 <style>
   html, body { margin: 0; padding: 0; background: #fff; -webkit-tap-highlight-color: transparent; }
   #score { padding: 8px 0 48px; }
+  body.ep-live #score { padding-bottom: 50vh; }
   #score svg { display: block; margin: 0 auto; }
   #status { font: 15px sans-serif; color: #666; text-align: center; padding: 40px 16px; }
   /* What is selected, and the measures whose notes do not add up. */
@@ -211,16 +212,15 @@
   }
 
   /**
-   * Puts [sys] near the top when it, or the line after it, is not wholly in view: a little
-   * of the line before stays above, and the next line shows below before it is reached.
+   * Puts [sys], the line being played, in the middle of the screen, so the lines before
+   * and after it are in view as far as they fit. Near the top of the score it stays where
+   * the page begins; at the end, room is made below while playing.
    */
-  function keepLineInView(sys, force) {
+  function keepLineInView(sys) {
     var h = window.innerHeight, r = sys.getBoundingClientRect();
-    var all = lines(), next = all[lineIndex(sys) + 1];
-    var bottom = next ? next.getBoundingClientRect().bottom : r.bottom;
-    if (!force && r.top >= 0 && bottom <= h) return;
-    var lead = Math.round(h * 0.12);
-    window.scrollTo({ top: Math.max(0, window.scrollY + r.top - lead), behavior: 'smooth' });
+    var move = Math.round((r.top + r.bottom) / 2 - h / 2);
+    if (Math.abs(move) < 8) return;
+    window.scrollTo({ top: Math.max(0, window.scrollY + move), behavior: 'smooth' });
   }
 
   function measureEl(id) {
@@ -275,7 +275,7 @@
     showPreview(curSys, jump.measure, jump.back);
     jumpTo = jump.sys;
     if (jump.measure) jump.measure.classList.add('ep-target');
-    keepLineInView(jump.sys, true);
+    keepLineInView(jump.sys);
   }
 
   function showPreview(sys, measure, back) {
@@ -437,6 +437,8 @@
         ids = (at.notes || []).concat(at.rests || []).map(function (id) { return id.replace(/-rend\d+$/, ''); });
       }
       if (ms < 0) { curSys = null; hidePreview(); }
+      // While playing, room below the last line, so it too can come to the middle.
+      document.body.classList.toggle('ep-live', ms >= 0);
       var key = ids.join(' ');
       if (key !== playing.join(' ')) {
         for (var i = 0; i < playing.length; i++) {
@@ -453,7 +455,7 @@
         if (shown && follow !== false && !previewFor) {
           var r = shown.getBoundingClientRect();
           // Scrolled away by hand: bring the line back.
-          if (r.top < 0 || r.bottom > window.innerHeight) keepLineInView(closestG(shown, 'system') || shown, true);
+          if (r.top < 0 || r.bottom > window.innerHeight) keepLineInView(closestG(shown, 'system') || shown);
         }
       }
       if (ms >= 0 && follow !== false) {
@@ -464,7 +466,7 @@
           curSys = sys;
           // The jump has come: the band has done its work.
           if (previewFor && previewFor !== sys) hidePreview();
-          keepLineInView(sys, false);
+          keepLineInView(sys);
         }
         lookAhead(ms);
       }
