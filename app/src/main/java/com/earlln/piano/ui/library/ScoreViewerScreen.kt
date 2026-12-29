@@ -203,6 +203,41 @@ fun ScoreViewerScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var confirmRestore by remember { mutableStateOf(false) }
 
+    // A score with pages and no notes yet: the score repository may be reading them now
+    // (it starts when pages are pushed). Shown while it works; when the notes arrive they open.
+    var reading by remember(scoreId) { mutableStateOf(NotesWatch.IDLE) }
+    val hasNotes = score?.notation != null
+    LaunchedEffect(scoreId, hasNotes) {
+        if (hasNotes) {
+            if (reading == NotesWatch.READING || reading == NotesWatch.CHECKING) {
+                reading = NotesWatch.IDLE
+                onOpenNotation()
+            }
+            return@LaunchedEffect
+        }
+        var seen = false
+        val started = System.currentTimeMillis()
+        while (true) {
+            val now = ScoreLibrary.readingNotes(scoreId) ?: break
+            if (now) {
+                seen = true
+                reading = NotesWatch.READING
+            } else if (seen) {
+                // Done: fetch what it made. The notes, if any, open from the check above.
+                reading = NotesWatch.CHECKING
+                ScoreLibrary.sync()
+                delay(1500)
+                if (ScoreLibrary.state.value.scores.firstOrNull { it.id == scoreId }?.notation == null) reading = NotesWatch.FAILED
+                break
+            } else if (System.currentTimeMillis() - started > 2 * 60_000) {
+                // Nothing started for it: just pages, as before.
+                break
+            }
+            if (System.currentTimeMillis() - started > 25 * 60_000) break
+            delay(15_000)
+        }
+    }
+
     SystemBars(visible = chromeVisible)
 
     val list = pages
@@ -270,6 +305,33 @@ fun ScoreViewerScreen(
                     }
                 },
             )
+        }
+
+        if (reading != NotesWatch.IDLE) {
+            if (reading == NotesWatch.FAILED) {
+                LaunchedEffect(Unit) { delay(6000); reading = NotesWatch.IDLE }
+            }
+            Surface(
+                color = Color(0xEE1E2A38),
+                contentColor = Color.White,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 64.dp, start = 16.dp, end = 16.dp),
+            ) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (reading != NotesWatch.FAILED) {
+                        CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    Text(
+                        when (reading) {
+                            NotesWatch.READING -> "음표 악보를 만드는 중입니다 (보통 2~5분). 다 되면 음표 악보가 저절로 열립니다."
+                            NotesWatch.CHECKING -> "음표 악보를 받아 오는 중…"
+                            else -> "자동 인식을 마쳤지만 음표 악보를 만들지 못했습니다. 사진이 흐리거나 휘었을 수 있습니다."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
         }
 
         AnimatedVisibility(visible = chromeVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
@@ -784,6 +846,9 @@ private fun ToolButton(icon: ImageVector, label: String, onClick: () -> Unit, ac
 }
 
 private const val FIX_SAVED = "저장했습니다."
+
+/** Where the reading of a score's notes stands, as far as the viewer knows. */
+private enum class NotesWatch { IDLE, READING, CHECKING, FAILED }
 
 /**
  * Page [index] of a score as a file to save back: [replacement] if this is the page that
