@@ -42,6 +42,32 @@
   var LOOK_QUARTERS = 2;
   var host = window.Notation || { onReady: function () {}, onRendered: function () {}, onTap: function () {}, onError: function () {}, onPlayEnd: function () {} };
   var prepared = null;
+  // What was last drawn, to draw it again when the width changes.
+  var lastXml = null, drawnWidth = 0, startId = null, resizing = null;
+
+  /**
+   * The phone turned (or the window changed width): the score is laid out again for the
+   * new width. A sound being played goes on, and its marks and the following of the line
+   * pick up in the new layout; otherwise the same part of the score stays in view.
+   */
+  function relayout() {
+    if (!tk || !last || lastXml === null || Math.abs(window.innerWidth - drawnWidth) < 2) return;
+    var hadSound = !!timemap;
+    var place = window.scrollY / Math.max(1, document.documentElement.scrollHeight);
+    var opts = {};
+    for (var k in last) opts[k] = last[k];
+    opts.width = 0;
+    opts.start = startId;
+    opts.keepScroll = false;
+    EP.render(lastXml, opts, true);
+    // The timing the marks are found by goes with the drawing: make it again.
+    if (hadSound) timemap = tk.renderToTimemap({ includeMeasures: true });
+    if (!hadSound) window.scrollTo(0, place * document.documentElement.scrollHeight);
+  }
+  window.addEventListener('resize', function () {
+    clearTimeout(resizing);
+    resizing = setTimeout(relayout, 250);
+  });
 
   verovio.module.onRuntimeInitialized = function () {
     tk = new verovio.toolkit();
@@ -327,8 +353,11 @@
   }
 
   window.EP = {
-    /** Draws [xml] about [opts.width] CSS pixels wide at [opts.zoom] (1 = normal). */
-    render: function (xml, opts) {
+    /**
+     * Draws [xml] about [opts.width] CSS pixels wide at [opts.zoom] (1 = normal). [again]:
+     * the same score drawn anew for a new width (the phone turned); what plays goes on.
+     */
+    render: function (xml, opts, again) {
       if (!tk) { pending = { xml: xml, opts: opts }; return; }
       try {
         var zoom = opts.zoom || 1, width = Math.max(240, opts.width || window.innerWidth);
@@ -343,6 +372,8 @@
         var out = '';
         for (var p = 1; p <= tk.getPageCount(); p++) out += tk.renderToSVG(p);
         var keep = window.scrollY;
+        drawnWidth = window.innerWidth;
+        lastXml = xml;
         document.getElementById('score').innerHTML = out;
         document.getElementById('status').textContent = '';
         last = opts;
@@ -357,6 +388,7 @@
         EP.markStart(opts.start || null);
         if (opts.selection) EP.select(opts.selection, false);
         if (opts.keepScroll) window.scrollTo(0, keep);
+        if (again) return;
         host.onRendered(tk.getPageCount());
         // Ready the piano's notes in the background, so pressing play starts at once.
         // Only the notes this score uses are decoded (from the high-quality pack, if any).
@@ -491,6 +523,7 @@
 
     /** Marks the measure playing starts from (an id such as "m3"), or none. */
     markStart: function (id) {
+      startId = id || null;
       var old = document.querySelectorAll('#score g.ep-start');
       for (var i = 0; i < old.length; i++) old[i].classList.remove('ep-start');
       if (!id) return;
