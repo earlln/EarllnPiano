@@ -215,6 +215,28 @@ class NotationViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /**
+     * Saves the tempo played at into the score: [bpm] quarter notes a minute where it plays
+     * at [base] now. Only the tempo changes; edits not saved yet stay unsaved.
+     */
+    fun saveTempo(folder: String, bpm: Int, base: Int, onDone: (Boolean) -> Unit = {}) {
+        val saved = savedXml ?: score?.toXml() ?: return
+        _state.update { it.copy(saving = true) }
+        viewModelScope.launch {
+            try {
+                val xml = withContext(Dispatchers.Default) {
+                    NotationScore.parse(saved).apply { setTempo(bpm, base) }.toXml()
+                }
+                ScoreLibrary.saveNotation(folder, xml, "음표 악보 템포 ♩=$bpm")
+                _state.update { it.copy(saving = false, message = "템포 ♩=$bpm 을 저장했습니다.") }
+                onDone(true)
+            } catch (e: Exception) {
+                _state.update { it.copy(saving = false, message = "템포 저장 실패: ${e.message}") }
+                onDone(false)
+            }
+        }
+    }
+
     /** Throws away unsaved edits. */
     fun discard() {
         val xml = savedXml ?: return

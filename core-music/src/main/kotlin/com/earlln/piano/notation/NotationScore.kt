@@ -410,6 +410,53 @@ class NotationScore private constructor(private val doc: Document) {
         }
     }
 
+    // --- Tempo --------------------------------------------------------------------------
+
+    /**
+     * Sets the tempo to play at: [bpm] quarter notes a minute where the score now plays at
+     * [base]. Every tempo the score gives (the sound tempo and the metronome mark shown) is
+     * moved by the same ratio, so later changes of tempo keep their proportion; a score
+     * with none gets a ♩=[bpm] mark at its start.
+     */
+    fun setTempo(bpm: Int, base: Int) {
+        require(bpm > 0 && base > 0)
+        val ratio = bpm.toDouble() / base
+        val sounds = doc.getElementsByTagName("sound").let { list -> (0 until list.length).map { list.item(it) as Element } }
+            .filter { it.getAttribute("tempo").toDoubleOrNull() != null }
+        val marks = doc.getElementsByTagName("per-minute").let { list -> (0 until list.length).map { list.item(it) as Element } }
+            .filter { it.textContent.trim().toDoubleOrNull() != null }
+        if (sounds.isEmpty() && marks.isEmpty()) {
+            val measure = parts.firstOrNull()?.let { measures(it).firstOrNull() } ?: return
+            val direction = doc.createElement("direction").apply { setAttribute("placement", "above") }
+            val metronome = direction.addChild("direction-type").addChild("metronome").apply { setAttribute("parentheses", "no") }
+            metronome.addChild("beat-unit", "quarter")
+            metronome.addChild("per-minute", bpm.toString())
+            direction.addChild("sound").setAttribute("tempo", bpm.toString())
+            val before = measure.childElements().firstOrNull { it.tagName !in setOf("attributes", "print", "barline") }
+            measure.insertBefore(direction, before)
+            return
+        }
+        fun scaled(value: Double) = Math.round(value * ratio).coerceAtLeast(1).toString()
+        sounds.forEach { it.setAttribute("tempo", scaled(it.getAttribute("tempo").toDouble())) }
+        marks.forEach { it.textContent = scaled(it.textContent.trim().toDouble()) }
+        // A score that marks its tempo without a sound for it now plays at the mark.
+        if (sounds.isEmpty()) {
+            marks.firstOrNull()?.let { mark ->
+                val direction = mark.parentNode?.parentNode?.parentNode as? Element
+                if (direction?.tagName == "direction" && direction.child("sound") == null) {
+                    direction.addChild("sound").setAttribute("tempo", Math.round(bpm.toDouble()).toString())
+                }
+            }
+        }
+    }
+
+    /** The first tempo the score gives, in quarter notes a minute; null when it gives none. */
+    fun firstTempo(): Int? {
+        val list = doc.getElementsByTagName("sound")
+        return (0 until list.length).map { list.item(it) as Element }
+            .firstNotNullOfOrNull { it.getAttribute("tempo").toDoubleOrNull() }?.let { Math.round(it).toInt() }
+    }
+
     // --- Title --------------------------------------------------------------------------
 
     fun setTitle(text: String) {
