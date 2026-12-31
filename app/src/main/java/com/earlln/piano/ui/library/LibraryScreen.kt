@@ -85,6 +85,9 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.filled.Check
 
 /** The library: every score in the repository, searchable by title, key and chord. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -105,6 +108,8 @@ fun LibraryScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
     var keyFilter by rememberSaveable { mutableStateOf("") }
+    // A tag tapped below the search box: only the scores carrying it.
+    var tagFilter by rememberSaveable { mutableStateOf("") }
 
     LaunchedEffect(Unit) { ScoreLibrary.sync() }
 
@@ -114,8 +119,19 @@ fun LibraryScreen(
             .sortedBy { it.first }
     }
     val filterChord = remember(keyFilter) { Score.parseChord(keyFilter) }
-    val results = remember(state.scores, query, filterChord) {
-        ScoreSearch.search(state.scores, query, filterChord)
+    // Every tag in the library, the most used first, to search by with one tap.
+    val tags = remember(state.scores) {
+        state.scores.flatMap { score -> score.meta.tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct() }
+            .groupingBy { it }.eachCount()
+            .entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .map { it.key to it.value }
+    }
+    LaunchedEffect(tags) { if (tagFilter.isNotEmpty() && tags.none { it.first == tagFilter }) tagFilter = "" }
+    val results = remember(state.scores, query, filterChord, tagFilter) {
+        ScoreSearch.search(state.scores, query, filterChord).let { found ->
+            if (tagFilter.isEmpty()) found
+            else found.filter { (score, _) -> score.meta.tags.any { it.trim() == tagFilter } }
+        }
     }
 
     Box(modifier.fillMaxSize()) {
@@ -185,6 +201,21 @@ fun LibraryScreen(
                 } else {
                     IconButton(onClick = { scope.launch { ScoreLibrary.sync() } }) {
                         Icon(Icons.Filled.Refresh, contentDescription = "동기화")
+                    }
+                }
+            }
+        }
+        if (tags.isNotEmpty()) {
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(tags, key = { it.first }) { (tag, count) ->
+                        val on = tag == tagFilter
+                        FilterChip(
+                            selected = on,
+                            onClick = { tagFilter = if (on) "" else tag },
+                            label = { Text("#$tag $count") },
+                            leadingIcon = if (on) { { Icon(Icons.Filled.Check, contentDescription = null, Modifier.size(18.dp)) } } else null,
+                        )
                     }
                 }
             }

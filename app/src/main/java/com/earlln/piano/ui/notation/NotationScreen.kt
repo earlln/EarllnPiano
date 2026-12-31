@@ -97,6 +97,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.runtime.produceState
+import com.earlln.piano.library.PageLoader
+import com.earlln.piano.library.ViewPage
+import com.earlln.piano.ui.library.ScoreEditDialog
+import com.earlln.piano.ui.library.ScoreDeleteDialog
+import androidx.compose.runtime.saveable.rememberSaveable
 
 private val Bar = Color(0xFF202124)
 private val BarText = Color(0xFFEEEEEE)
@@ -119,6 +127,9 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
     var menuOpen by remember { mutableStateOf(false) }
     var askLeave by remember { mutableStateOf(false) }
     var askDelete by remember { mutableStateOf(false) }
+    // The song itself: its details, or deleting it (pages and notes), as from the pages.
+    var showEditor by remember { mutableStateOf(false) }
+    var askDeleteScore by remember { mutableStateOf(false) }
     var importError by remember { mutableStateOf<String?>(null) }
     // A chord symbol tapped outside editing: shown on a keyboard, in the key on screen.
     var tappedChord by remember { mutableStateOf<String?>(null) }
@@ -159,6 +170,12 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
     }
     @Suppress("UNUSED_VARIABLE") val revision = state.revision // re-read noteShift on every change
     val noteShift = vm.noteShift
+
+    // A score deleted here or on another device leaves the screen.
+    var everSeen by rememberSaveable(scoreId) { mutableStateOf(false) }
+    LaunchedEffect(score == null) {
+        if (score != null) everSeen = true else if (everSeen) { player.stop(); onBack() }
+    }
 
     if (score == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("악보를 찾을 수 없습니다.") }
@@ -219,6 +236,13 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
                             onClick = { menuOpen = false; player.stop(); onOpenOriginal() },
                         )
                         if (!state.editing) {
+                            DropdownMenuItem(
+                                text = { Text("곡 정보 수정") },
+                                leadingIcon = { Icon(Icons.Filled.Info, null) },
+                                onClick = { menuOpen = false; showEditor = true },
+                            )
+                        }
+                        if (!state.editing) {
                             // The menu stays open, to tap again and again.
                             DropdownMenuItem(
                                 text = { Text("크게") },
@@ -258,6 +282,14 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
                                 menuOpen = false
                                 if (PianoPack.state is PianoPack.State.Downloading) showPack = true else askPack = true
                             })
+                        }
+                        if (!state.editing) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("곡 삭제", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                                onClick = { menuOpen = false; player.stop(); askDeleteScore = true },
+                            )
                         }
                     }
                 }
@@ -432,6 +464,16 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
                 }
             },
         )
+    }
+    if (showEditor) {
+        // The pages, for reading the title or chords from them again.
+        val pages by produceState<List<ViewPage>>(emptyList(), score.pages) {
+            value = runCatching { PageLoader.expand(score) }.getOrDefault(emptyList())
+        }
+        ScoreEditDialog(score = score, pages = pages, onDismiss = { showEditor = false })
+    }
+    if (askDeleteScore) {
+        ScoreDeleteDialog(score = score, onDismiss = { askDeleteScore = false })
     }
     if (askDelete) {
         AlertDialog(

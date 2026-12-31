@@ -77,6 +77,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -157,8 +158,9 @@ fun ScoreViewerScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // A score deleted here or on another device leaves the viewer.
-    var everSeen by remember { mutableStateOf(false) }
+    // A score deleted here, on another device or from its notes leaves the viewer. Kept
+    // while the viewer waits under the notes, so it leaves when they are closed too.
+    var everSeen by rememberSaveable(scoreId) { mutableStateOf(false) }
     LaunchedEffect(score) {
         if (score != null) everSeen = true else if (everSeen) onBack()
     }
@@ -563,36 +565,9 @@ fun ScoreViewerScreen(
     }
 
     if (confirmDelete) {
-        var deleting by remember { mutableStateOf(false) }
-        var error by remember { mutableStateOf<String?>(null) }
-        AlertDialog(
-            onDismissRequest = { if (!deleting) confirmDelete = false },
-            title = { Text("악보 삭제") },
-            text = {
-                Column {
-                    Text("\"${score.title}\" 악보를 저장소에서 삭제할까요?\n모든 기기에서 사라집니다. (GitHub 기록에서는 되살릴 수 있습니다)")
-                    error?.let { Spacer(Modifier.height(8.dp)); Text(it, color = MaterialTheme.colorScheme.error) }
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = !deleting, onClick = {
-                    deleting = true
-                    scope.launch {
-                        try {
-                            ScoreLibrary.deleteScore(score.id)
-                            // The score leaving the library closes the viewer (see above);
-                            // going back here as well would close the list behind it too.
-                            confirmDelete = false
-                        } catch (e: SyncException) {
-                            error = "삭제하지 못했습니다: ${e.message}"
-                        } finally {
-                            deleting = false
-                        }
-                    }
-                }) { Text(if (deleting) "삭제하는 중…" else "삭제") }
-            },
-            dismissButton = { TextButton(enabled = !deleting, onClick = { confirmDelete = false }) { Text("취소") } },
-        )
+        // The score leaving the library closes the viewer (see above); going back here as
+        // well would close the list behind it too.
+        ScoreDeleteDialog(score = score, onDismiss = { confirmDelete = false })
     }
 }
 
