@@ -263,3 +263,41 @@ fun ScoreEditDialog(score: Score, pages: List<ViewPage>, onDismiss: () -> Unit) 
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("취소") } },
     )
 }
+
+
+/**
+ * Asks before deleting [score] from the repository, and deletes it. The screen showing it
+ * leaves on its own once the score is gone from the library.
+ */
+@Composable
+fun ScoreDeleteDialog(score: Score, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var deleting by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = { if (!deleting) onDismiss() },
+        title = { Text("악보 삭제") },
+        text = {
+            Column {
+                Text("\"${score.title}\" 악보를 저장소에서 삭제할까요?\n사진과 음표 악보가 모두 지워지고 모든 기기에서 사라집니다. (GitHub 기록에서는 되살릴 수 있습니다)")
+                error?.let { Spacer(Modifier.height(8.dp)); Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !deleting, onClick = {
+                deleting = true
+                scope.launch {
+                    try {
+                        ScoreLibrary.deleteScore(score.id)
+                        onDismiss()
+                    } catch (e: SyncException) {
+                        error = "삭제하지 못했습니다: ${e.message}"
+                    } finally {
+                        deleting = false
+                    }
+                }
+            }) { Text(if (deleting) "삭제하는 중…" else "삭제") }
+        },
+        dismissButton = { TextButton(enabled = !deleting, onClick = onDismiss) { Text("취소") } },
+    )
+}
