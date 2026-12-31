@@ -293,4 +293,31 @@ class NotationScoreTest {
         assertFalse(h.canRedo)
         assertEquals("d", h.current)
     }
+
+    @Test
+    fun `a score with no tempo gets a mark at its start`() {
+        val score = NotationScore.parse(sample)
+        assertNull(score.firstTempo())
+        score.setTempo(84, 120)
+        assertEquals(84, score.firstTempo())
+        val again = NotationScore.parse(score.toXml())
+        assertEquals(84, again.firstTempo())
+        assertTrue(score.toXml().contains("<per-minute>84</per-minute>"))
+        // The notes are where they were.
+        assertEquals(7, again.notes().size)
+    }
+
+    @Test
+    fun `every tempo moves by the same ratio`() {
+        val withTempo = sample
+            .replace("<harmony><root><root-step>G</root-step>", "<direction placement=\"above\"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>80</per-minute></metronome></direction-type><sound tempo=\"80\"/></direction><harmony><root><root-step>G</root-step>")
+            .replace("<harmony><root><root-step>E</root-step>", "<sound tempo=\"60\"/><harmony><root><root-step>E</root-step>")
+        val score = NotationScore.parse(withTempo)
+        assertEquals(80, score.firstTempo())
+        score.setTempo(100, 80)
+        val xml = score.toXml()
+        assertEquals(100, score.firstTempo())
+        assertTrue(xml.contains("<per-minute>100</per-minute>"))
+        assertTrue(xml.contains("tempo=\"75\""))
+    }
 }
