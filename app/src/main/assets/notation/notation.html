@@ -23,6 +23,10 @@
   #ep-preview .ep-label { font: bold 13px sans-serif; color: #1565C0; padding: 2px 10px; }
   g.ep-target > g.staff > path { stroke: #1E88E5 !important; stroke-width: 30px; }
   #ep-preview svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+  /* A repeat, ending or D.S. coming up: a pale pink arrow from here to where it goes. */
+  #ep-arrow { position: absolute; left: 0; top: 0; z-index: 4; pointer-events: none; overflow: visible;
+    transition: opacity .5s; }
+  #ep-arrow.ep-gone { opacity: 0; }
 </style>
 <script src="verovio-toolkit-wasm.js"></script>
 <script src="piano.js"></script>
@@ -40,6 +44,8 @@
   // Following the sound: the line being played, and the line a coming jump goes to.
   var curSys = null, previewFor = null, jumpTo = null, mapAt = 0, mapMeasure = null;
   var LOOK_QUARTERS = 2;
+  // How far ahead a jump gets its arrow, in quarters, and the arrow being shown.
+  var ARROW_QUARTERS = 4, arrowKey = null, arrowGone = null;
   var host = window.Notation || { onReady: function () {}, onRendered: function () {}, onTap: function () {}, onError: function () {}, onPlayEnd: function () {} };
   var prepared = null;
   // What was last drawn, to draw it again when the width changes.
@@ -286,6 +292,85 @@
     return null;
   }
 
+  function measureIndex(id) {
+    var n = id ? parseInt(String(id).replace(/-rend\d+$/, '').replace(/^m/, ''), 10) : NaN;
+    return isNaN(n) ? null : n;
+  }
+
+  /**
+   * The next jump within a bar or so: playing goes on in a measure other than the one
+   * after the measure before it (a repeat, a first or second ending, a D.S. or D.C.).
+   */
+  function nextJump(ms) {
+    if (!timemap || !timemap.length) return null;
+    var e = timemap[mapAt], f = timemap[mapAt + 1], q = e.qstamp || 0;
+    if (f && f.tstamp > e.tstamp) q += (ms - e.tstamp) * (f.qstamp - e.qstamp) / (f.tstamp - e.tstamp);
+    var prev = mapMeasure, until = q + ARROW_QUARTERS;
+    for (var i = mapAt + 1; i < timemap.length && timemap[i].qstamp <= until; i++) {
+      var on = timemap[i].measureOn;
+      if (!on) continue;
+      var a = measureIndex(prev), b = measureIndex(on);
+      if (a !== null && b !== null && b !== a && b !== a + 1) {
+        var from = measureEl(prev), to = measureEl(on);
+        return from && to ? { from: from, to: to, key: prev + '>' + on } : null;
+      }
+      prev = on;
+    }
+    return null;
+  }
+
+  /** Where [el]'s staff lines are on the page, in page coordinates. */
+  function staffBox(el) {
+    var staff = el.querySelector('g.staff') || el, r = staff.getBoundingClientRect();
+    return { left: r.left + window.scrollX, right: r.right + window.scrollX, top: r.top + window.scrollY, bottom: r.bottom + window.scrollY };
+  }
+
+  /** Draws the arrow from the end of [from] to the start of [to], over the score. */
+  function showArrow(from, to) {
+    hideArrow(true);
+    var ns = 'http://www.w3.org/2000/svg', a = staffBox(from), b = staffBox(to);
+    var w = document.documentElement.scrollWidth, h = document.documentElement.scrollHeight;
+    var x1 = a.right - 6, y1 = a.top - 4, x2 = b.left + 10, y2 = b.top - 6;
+    // Bowed up and out, so it does not lie along the notes it passes.
+    var lift = Math.min(90, 30 + Math.abs(y1 - y2) / 6);
+    var c1x = Math.min(w - 8, x1 + 50), c1y = y1 - lift, c2x = Math.max(8, x2 - 50), c2y = y2 - lift;
+    var svg = document.createElementNS(ns, 'svg');
+    svg.id = 'ep-arrow';
+    svg.setAttribute('width', w);
+    svg.setAttribute('height', h);
+    svg.innerHTML =
+      '<defs><marker id="ep-head" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto-start-reverse">' +
+      '<path d="M0,0 L10,5 L0,10 z" fill="#FF4F9A"/></marker></defs>' +
+      '<path d="M' + x1 + ',' + y1 + ' C' + c1x + ',' + c1y + ' ' + c2x + ',' + c2y + ' ' + x2 + ',' + y2 + '" ' +
+      'fill="none" stroke="#FF4F9A" stroke-opacity="0.45" stroke-width="9" stroke-linecap="round" marker-end="url(#ep-head)"/>';
+    // The arrowhead pale like the line.
+    svg.querySelector('marker path').setAttribute('fill-opacity', '0.6');
+    document.body.appendChild(svg);
+  }
+
+  function hideArrow(now) {
+    clearTimeout(arrowGone);
+    arrowGone = null;
+    var old = document.getElementById('ep-arrow');
+    if (!old) { arrowKey = null; return; }
+    if (now) { old.parentNode.removeChild(old); arrowKey = null; return; }
+    old.classList.add('ep-gone');
+    arrowGone = setTimeout(function () { if (old.parentNode) old.parentNode.removeChild(old); }, 600);
+    arrowKey = null;
+  }
+
+  /** Shows the coming jump's arrow, and lets it go a moment after the jump. */
+  function followArrow(ms) {
+    var jump = nextJump(ms);
+    if (jump) {
+      if (jump.key !== arrowKey) { showArrow(jump.from, jump.to); arrowKey = jump.key; }
+      return;
+    }
+    if (arrowKey && !arrowGone) {
+      arrowGone = setTimeout(function () { arrowGone = null; hideArrow(false); }, 1200);
+    }
+  }
+
   /**
    * Just before a jump to a line off screen, the page goes there ahead of the sound, and
    * the line still being played stays in view in a band along the bottom, its notes
@@ -381,6 +466,7 @@
         mapAt = 0;
         mapMeasure = null;
         hidePreview();
+        hideArrow(true);
         timemap = null;
         meterCache = null;
         playing = [];
@@ -468,7 +554,7 @@
         // Rests too, so a rest being counted shows where playing is.
         ids = (at.notes || []).concat(at.rests || []).map(function (id) { return id.replace(/-rend\d+$/, ''); });
       }
-      if (ms < 0) { curSys = null; hidePreview(); }
+      if (ms < 0) { curSys = null; hidePreview(); hideArrow(true); }
       // While playing, room below the last line, so it too can come to the middle.
       document.body.classList.toggle('ep-live', ms >= 0);
       var key = ids.join(' ');
@@ -501,6 +587,7 @@
           keepLineInView(sys);
         }
         lookAhead(ms);
+        followArrow(ms);
       }
     },
 
