@@ -105,6 +105,10 @@ import com.earlln.piano.library.ViewPage
 import com.earlln.piano.ui.library.ScoreEditDialog
 import com.earlln.piano.ui.library.ScoreDeleteDialog
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.delay
 
 private val Bar = Color(0xFF202124)
 private val BarText = Color(0xFFEEEEEE)
@@ -589,11 +593,19 @@ private fun PlayBar(
     onMelody: (Boolean) -> Unit,
     onFromStart: () -> Unit,
 ) {
-    val bpm = playback.bpm ?: playback.baseBpm
+    // Steps of one, quickly in a row or held down: shown at once, played a moment after the
+    // last step, so the sound is not made anew at every step.
+    var pending by remember { mutableStateOf<Int?>(null) }
+    val bpm = pending ?: playback.bpm ?: playback.baseBpm
     fun change(by: Int) {
         val now = bpm ?: 120
-        val next = (now + by).coerceIn(30, 240)
+        pending = (now + by).coerceIn(20, 300)
+    }
+    LaunchedEffect(pending) {
+        val next = pending ?: return@LaunchedEffect
+        delay(400)
         onTempo(if (next == playback.baseBpm) null else next)
+        pending = null
     }
     Column(
         Modifier
@@ -610,15 +622,15 @@ private fun PlayBar(
             }
             IconButton(onClick = onStop, enabled = playback.playing || playback.paused) { Icon(Icons.Filled.Stop, "정지") }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { change(-5) }) { Text("−5") }
+            StepButton("−1") { change(-1) }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(if (bpm != null) "♩=$bpm" else "♩=악보대로", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 if (playback.bpm != null && playback.baseBpm != null) {
                     Text("원래 ${playback.baseBpm}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            TextButton(onClick = { change(5) }) { Text("+5") }
-            if (playback.bpm != null) TextButton(onClick = { onTempo(null) }) { Text("원래대로") }
+            StepButton("+1") { change(1) }
+            if (playback.bpm != null || pending != null) TextButton(onClick = { pending = null; onTempo(null) }) { Text("원래대로") }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             SoundToggle(playback.melody, onMelody, Icons.Filled.MusicNote, "멜로디 끄기", "멜로디 켜기")
@@ -928,3 +940,26 @@ private fun KeyChips(current: Int, onPick: (Int) -> Unit) {
         }
     }
 }
+
+/** A button that steps once when tapped, and again and again while held down. */
+@Composable
+private fun StepButton(label: String, onStep: () -> Unit) {
+    val step by rememberUpdatedState(onStep)
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    var repeated by remember { mutableStateOf(false) }
+    LaunchedEffect(pressed) {
+        if (!pressed) return@LaunchedEffect
+        repeated = false
+        delay(450)
+        var wait = 160L
+        while (true) {
+            repeated = true
+            step()
+            delay(wait)
+            wait = (wait - 15).coerceAtLeast(60)
+        }
+    }
+    TextButton(onClick = { if (!repeated) step(); repeated = false }, interactionSource = source) { Text(label) }
+}
+
