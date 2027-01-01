@@ -23,6 +23,12 @@ data class PlaybackState(
     val metronome: Boolean = false,
     /** The notes' own sound; off, only the metronome sounds while the notes are marked. */
     val melody: Boolean = true,
+    /** The chord symbols played as a left-hand accompaniment. */
+    val chords: Boolean = false,
+    /** A measure of clicks before playing starts. */
+    val countIn: Boolean = false,
+    /** Measures (0-based, first to last) played over and over; null: played through. */
+    val loop: IntRange? = null,
     val error: String? = null,
 )
 
@@ -42,6 +48,8 @@ class NotationPlayer(
     var state = PlaybackState(
         metronome = prefs.getBoolean(KEY_METRONOME, false),
         melody = prefs.getBoolean(KEY_MELODY, true),
+        chords = prefs.getBoolean(KEY_CHORDS, false),
+        countIn = prefs.getBoolean(KEY_COUNT_IN, false),
     )
         private set(value) {
             field = value
@@ -116,6 +124,29 @@ class NotationPlayer(
         remake()
     }
 
+    /** The chord accompaniment, or not; kept for the next time. Playing goes on from where it is. */
+    fun setChords(on: Boolean) {
+        prefs.edit().putBoolean(KEY_CHORDS, on).apply()
+        state = state.copy(chords = on)
+        remake()
+    }
+
+    /** A measure of clicks before playing starts, or not; kept for the next time. */
+    fun setCountIn(on: Boolean) {
+        prefs.edit().putBoolean(KEY_COUNT_IN, on).apply()
+        state = state.copy(countIn = on)
+    }
+
+    /**
+     * Plays [measures] over and over (null: through to the end). Playing goes on, inside the
+     * measures, from where it is, or from their start.
+     */
+    fun setLoop(measures: IntRange?) {
+        if (measures == state.loop) return
+        state = state.copy(loop = measures)
+        remake()
+    }
+
     /** Makes the sound again, from the same place, as the settings now are. */
     private fun remake() {
         if (!(state.playing || state.paused)) return
@@ -164,7 +195,12 @@ class NotationPlayer(
         val wanted = state.bpm
         val scale = if (base != null && wanted != null) wanted.toDouble() / base else 1.0
         val measure = startMeasure?.let { JSONObject.quote("m$it") } ?: "null"
-        val json = evaluate("EP.startSound($scale, $measure, ${state.metronome}, ${state.melody}, ${atMs ?: "null"})")
+        val opts = JSONObject()
+            .put("chords", state.chords)
+            // Counted in when playing starts, not when it goes on after a change.
+            .put("countIn", state.countIn && atMs == null)
+        state.loop?.let { opts.put("loop", org.json.JSONArray().put("m${it.first}").put("m${it.last}")) }
+        val json = evaluate("EP.startSound($scale, $measure, ${state.metronome}, ${state.melody}, ${atMs ?: "null"}, $opts)")
         val sound = runCatching { JSONObject(json) }.getOrNull()
         if (sound == null) {
             state = state.copy(playing = false, paused = false, error = "아직 악보를 그리는 중입니다.")
@@ -186,6 +222,8 @@ class NotationPlayer(
     private companion object {
         const val KEY_METRONOME = "metronome"
         const val KEY_MELODY = "melody"
+        const val KEY_CHORDS = "chords"
+        const val KEY_COUNT_IN = "countIn"
     }
 
     private suspend fun evaluate(js: String): String = suspendCancellableCoroutine { cont ->

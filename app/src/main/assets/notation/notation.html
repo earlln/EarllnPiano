@@ -14,6 +14,8 @@
   g.ep-problem > g.staff > path { stroke: #E53935 !important; }
   /* Where playing starts, and the notes sounding now. */
   g.ep-start > g.staff > path { stroke: #1E88E5 !important; }
+  /* The measures played over and over. */
+  g.ep-loop > g.staff > path { stroke: #E91E63 !important; }
   g.ep-playing, g.ep-playing * { fill: #E65100 !important; stroke: #E65100 !important; }
   /* The line a repeat or D.S. goes back to, floated in view just before the jump. */
   #ep-preview { position: fixed; left: 0; right: 0; z-index: 5; background: #fff; pointer-events: none;
@@ -50,6 +52,8 @@
   var ARROW_QUARTERS = 4, arrowKey = null, arrowGone = null;
   // A D.S. or D.C. al Fine, as the sound being played ends it (see finePlan).
   var fine = null;
+  // The measures marked as played over and over, kept across drawings.
+  var loopIds = null;
   // The score's Fine, D.S. / D.C. and first metronome mark, read from what was drawn.
   var marks = null;
   var host = window.Notation || { onReady: function () {}, onRendered: function () {}, onTap: function () {}, onError: function () {}, onPlayEnd: function () {} };
@@ -208,12 +212,180 @@
    * drum kit: Android's synthesizer leaves some of its sounds out. Unless [melody], the music's
    * own channels are turned all the way down, so only the clicks sound.
    */
-  function withClicks(midi, clicks, melody) {
+  var STEP_PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  var KINDS = {
+    major: [0, 4, 7], minor: [0, 3, 7], augmented: [0, 4, 8], diminished: [0, 3, 6],
+    dominant: [0, 4, 7, 10], 'major-seventh': [0, 4, 7, 11], 'minor-seventh': [0, 3, 7, 10],
+    'diminished-seventh': [0, 3, 6, 9], 'augmented-seventh': [0, 4, 8, 10], 'half-diminished': [0, 3, 6, 10],
+    'major-minor': [0, 3, 7, 11], 'major-sixth': [0, 4, 7, 9], 'minor-sixth': [0, 3, 7, 9],
+    'dominant-ninth': [0, 4, 7, 10, 14], 'major-ninth': [0, 4, 7, 11, 14], 'minor-ninth': [0, 3, 7, 10, 14],
+    'dominant-11th': [0, 7, 10, 14, 17], 'major-11th': [0, 7, 11, 14, 17], 'minor-11th': [0, 3, 7, 10, 17],
+    'dominant-13th': [0, 4, 10, 14, 21], 'major-13th': [0, 4, 11, 14, 21], 'minor-13th': [0, 3, 10, 14, 21],
+    'suspended-second': [0, 2, 7], 'suspended-fourth': [0, 5, 7], power: [0, 7], pedal: [0],
+    'augmented-ninth': [0, 4, 8, 10, 14], 'French': [0, 4, 6, 10], 'German': [0, 4, 7, 10], 'Italian': [0, 4, 10], 'Neapolitan': [0, 4, 7], 'Tristan': [0, 3, 6, 10]
+  };
+  var DEGREE = { 1: 0, 2: 2, 3: 4, 4: 5, 5: 7, 6: 9, 7: 10, 9: 14, 11: 17, 13: 21 };
+  function childText(el, name) {
+    for (var c = el.firstElementChild; c; c = c.nextElementSibling) if (c.nodeName === name) return c.textContent.trim();
+    return null;
+  }
+  function childEl(el, name) {
+    for (var c = el.firstElementChild; c; c = c.nextElementSibling) if (c.nodeName === name) return c;
+    return null;
+  }
+
+  /** A <harmony>'s sound: {bass, tones} as pitch classes; null for N.C. or one not understood. */
+  function chordOf(h) {
+    var root = childEl(h, 'root');
+    if (!root) return null;
+    var step = childText(root, 'root-step');
+    if (!(step in STEP_PC)) return null;
+    var pc = STEP_PC[step] + (+(childText(root, 'root-alter') || 0));
+    var kind = childText(h, 'kind') || 'major';
+    if (kind === 'none') return null;
+    var iv = (KINDS[kind] || KINDS.major).slice();
+    for (var d = h.firstElementChild; d; d = d.nextElementSibling) {
+      if (d.nodeName !== 'degree') continue;
+      var v = +(childText(d, 'degree-value') || 0), a = +(childText(d, 'degree-alter') || 0), type = childText(d, 'degree-type') || 'add';
+      if (!(v in DEGREE)) continue;
+      var semi = DEGREE[v];
+      var at = -1;
+      for (var k = 0; k < iv.length; k++) if (iv[k] % 12 === semi % 12 || (v === 7 && iv[k] === 11) || (v === 5 && (iv[k] === 6 || iv[k] === 8))) { at = k; break; }
+      if (type === 'subtract') { if (at >= 0) iv.splice(at, 1); }
+      else if (type === 'alter') { if (at >= 0) iv[at] = semi + a; else iv.push(semi + a); }
+      else iv.push(semi + a);
+    }
+    var bass = pc, b = childEl(h, 'bass');
+    if (b && childText(b, 'bass-step') in STEP_PC) bass = STEP_PC[childText(b, 'bass-step')] + (+(childText(b, 'bass-alter') || 0));
+    return { bass: ((bass % 12) + 12) % 12, tones: iv.map(function (x) { return (((pc + x) % 12) + 12) % 12; }) };
+  }
+
+  /**
+   * The chord symbols of the first part, measure by measure, where they fall in quarters
+   * from the measure's start: {id: [{q, chord}]}, and the order of the measures.
+   */
+  function readHarmonies() {
+    var out = { by: {}, order: [] };
+    try {
+      var doc = new DOMParser().parseFromString(lastXml || '', 'application/xml');
+      var part = doc.getElementsByTagName('part')[0];
+      if (!part) return out;
+      var div = 1, i = 0;
+      for (var m = part.firstElementChild; m; m = m.nextElementSibling) {
+        if (m.nodeName !== 'measure') continue;
+        var id = m.getAttribute('id') || ('m' + i);
+        var pos = 0, list = [];
+        for (var el = m.firstElementChild; el; el = el.nextElementSibling) {
+          var n = el.nodeName;
+          if (n === 'attributes') { var dv = +(childText(el, 'divisions') || 0); if (dv > 0) div = dv; }
+          else if (n === 'note') { if (!childEl(el, 'chord') && !childEl(el, 'grace')) pos += +(childText(el, 'duration') || 0); }
+          else if (n === 'backup') pos -= +(childText(el, 'duration') || 0);
+          else if (n === 'forward') pos += +(childText(el, 'duration') || 0);
+          else if (n === 'harmony') {
+            var off = +(childText(el, 'offset') || 0);
+            list.push({ q: Math.max(0, (pos + off) / div), chord: chordOf(el), none: (childText(el, 'kind') || '') === 'none' });
+          }
+        }
+        list.sort(function (x, y) { return x.q - y.q; });
+        out.by[id] = list;
+        out.order.push(id);
+        i++;
+      }
+    } catch (e) { /* no accompaniment */ }
+    return out;
+  }
+
+  function lowest(pc, from) { return from + ((pc - from) % 12 + 12) % 12; }
+
+  /**
+   * The chord symbols played as a left-hand accompaniment along the music as played
+   * (repeats played out): the bass note and the chord, struck where each symbol stands and
+   * again at the start of every measure it carries on into. [{q, end, note, vel}], in quarters.
+   */
+  function accompaniment(map) {
+    var hs = readHarmonies();
+    if (!hs.order.length) return [];
+    // The chord sounding as each measure starts, as the score is written.
+    var carry = {}, cur = null;
+    for (var i = 0; i < hs.order.length; i++) {
+      carry[hs.order[i]] = cur;
+      var list = hs.by[hs.order[i]];
+      for (var j = 0; j < list.length; j++) cur = list[j].none ? null : list[j].chord;
+    }
+    var starts = [], last = 0;
+    for (var k = 0; k < map.length; k++) {
+      if (map[k].qstamp > last) last = map[k].qstamp;
+      if (map[k].measureOn) starts.push({ id: map[k].measureOn.replace(/-rend\d+$/, ''), q: map[k].qstamp });
+    }
+    var strikes = [];
+    for (var s = 0; s < starts.length; s++) {
+      var st = starts[s], end = s + 1 < starts.length ? starts[s + 1].q : last + 1;
+      if (end <= st.q) continue;
+      var here = hs.by[st.id] || [], marks = [];
+      if (!here.length || here[0].q > 1e-6) { if (carry[st.id]) marks.push({ q: 0, chord: carry[st.id] }); }
+      for (var h = 0; h < here.length; h++) marks.push({ q: here[h].q, chord: here[h].none ? null : here[h].chord });
+      for (var x = 0; x < marks.length; x++) {
+        var on = st.q + marks[x].q, off = x + 1 < marks.length ? st.q + marks[x + 1].q : end;
+        if (!marks[x].chord || off <= on || on >= end) continue;
+        strikes.push({ q: on, end: Math.min(off, end), chord: marks[x].chord });
+      }
+    }
+    var notes = [];
+    for (var y = 0; y < strikes.length; y++) {
+      var c = strikes[y].chord, seen = {};
+      notes.push({ q: strikes[y].q, end: strikes[y].end, note: lowest(c.bass, 40), vel: 84 });
+      for (var z = 0; z < c.tones.length; z++) {
+        var n = lowest(c.tones[z], 52);
+        if (seen[n]) continue;
+        seen[n] = true;
+        notes.push({ q: strikes[y].q + 0.02, end: strikes[y].end, note: n, vel: 70 });
+      }
+    }
+    return notes;
+  }
+
+  /** A measure's count-in at [ms] into the sound: beats in it, and how long each lasts. */
+  function countInAt(map, ms) {
+    var tempo = 120, id = null;
+    for (var i = 0; i < map.length; i++) {
+      if (map[i].tstamp > ms + 1) break;
+      if (map[i].tempo) tempo = map[i].tempo;
+      if (map[i].measureOn) id = map[i].measureOn.replace(/-rend\d+$/, '');
+    }
+    if (!id) for (var j = 0; j < map.length; j++) if (map[j].measureOn) { id = map[j].measureOn.replace(/-rend\d+$/, ''); if (map[j].tempo) tempo = map[j].tempo; break; }
+    var m = meters()[id] || { count: 4, unit: 4 };
+    var compound = m.unit === 8 && m.count % 3 === 0 && m.count > 3;
+    var beatQ = compound ? 1.5 : 4 / m.unit;
+    return { beats: compound ? m.count / 3 : m.count, ms: beatQ * 60000 / tempo };
+  }
+
+  /** The stretch from the start of measure [a] to the end of measure [b] (ids), as first played after [a]. */
+  function loopSpan(map, a, b) {
+    var start = null, inB = false;
+    for (var i = 0; i < map.length; i++) {
+      var on = map[i].measureOn;
+      if (!on) continue;
+      var id = on.replace(/-rend\d+$/, '');
+      if (start === null) { if (id === a) { start = map[i].tstamp; if (a === b) inB = true; } continue; }
+      if (inB && id !== b) return { start: start, end: map[i].tstamp };
+      if (id === b) inB = true;
+    }
+    return start === null ? null : { start: start, end: null };
+  }
+
+  function withClicks(midi, clicks, melody, chords) {
+    chords = chords || [];
     var bin = atob(midi), b = [];
     for (var i = 0; i < bin.length; i++) b.push(bin.charCodeAt(i));
     var division = (b[12] << 8) | b[13];
-    if (division & 0x8000 || (!clicks.length && melody)) return midi;
+    if (division & 0x8000 || (!clicks.length && !chords.length && melody)) return midi;
     var ev = [];
+    // The chord accompaniment, on channel 15 (14 from 0), which the piano plays even with the tune off.
+    for (var h = 0; h < chords.length; h++) {
+      var on = Math.round(chords[h].q * division), off = Math.max(on + 1, Math.round(chords[h].end * division) - Math.max(1, Math.round(division / 16)));
+      ev.push({ t: on, o: 1, d: [0x9e, chords[h].note, chords[h].vel] });
+      ev.push({ t: off, o: 0, d: [0x8e, chords[h].note, 0] });
+    }
     for (var j = 0; j < clicks.length; j++) {
       var at = Math.round(clicks[j].q * division), note = clicks[j].first ? 84 : 77;
       ev.push({ t: at, o: 1, d: [0x9f, note, clicks[j].first ? 127 : 112] });
@@ -495,8 +667,8 @@
     svg.setAttribute('width', Math.round(rr.width));
     svg.setAttribute('height', Math.round(rr.height));
     var copy = sys.cloneNode(true);
-    var marked = copy.querySelectorAll('.ep-selected, .ep-start, .ep-problem, .ep-target');
-    for (var i = 0; i < marked.length; i++) marked[i].classList.remove('ep-selected', 'ep-start', 'ep-problem', 'ep-target');
+    var marked = copy.querySelectorAll('.ep-selected, .ep-start, .ep-problem, .ep-target, .ep-loop');
+    for (var i = 0; i < marked.length; i++) marked[i].classList.remove('ep-selected', 'ep-start', 'ep-problem', 'ep-target', 'ep-loop');
     svg.appendChild(copy);
     box.appendChild(svg);
     document.body.appendChild(box);
@@ -571,6 +743,7 @@
         playing = [];
         EP.problems(opts.problems || []);
         EP.markStart(opts.start || null);
+        if (loopIds) EP.markLoop(loopIds[0], loopIds[1]);
         if (opts.selection) EP.select(opts.selection, false);
         if (opts.keepScroll) window.scrollTo(0, keep);
         if (again) return;
@@ -620,15 +793,17 @@
      * total: length in ms, start: when measure [startMeasure] (an id such as "m3") is
      * first reached, in ms}. Null if nothing is drawn.
      */
-    sound: function (adjust, startMeasure, metronome, melody) {
+    sound: function (adjust, startMeasure, metronome, melody, chords) {
       if (!tk || !last) return null;
       tk.setOptions({ midiTempoAdjustment: adjust || 1 });
       var midi = tk.renderToMIDI();
       timemap = tk.renderToTimemap({ includeMeasures: true });
       mapAt = 0;
       mapMeasure = null;
-      if (metronome || melody === false) {
-        try { midi = withClicks(midi, metronome ? beats(timemap) : [], melody !== false); } catch (e) { /* the plain sound rather than none */ }
+      if (metronome || melody === false || chords) {
+        try {
+          midi = withClicks(midi, metronome ? beats(timemap) : [], melody !== false, chords ? accompaniment(timemap) : []);
+        } catch (e) { /* the plain sound rather than none */ }
       }
       var first = timemap.length ? timemap[0] : {}, end = timemap.length ? timemap[timemap.length - 1] : {};
       var start = 0;
@@ -696,13 +871,19 @@
      * [startMeasure], or the beginning), marking the notes as they sound. Gives what
      * sound() gives, less the file; null if nothing is drawn.
      */
-    startSound: function (adjust, startMeasure, metronome, melody, fromMs) {
-      var s = EP.sound(adjust, startMeasure, metronome, melody);
+    startSound: function (adjust, startMeasure, metronome, melody, fromMs, opts) {
+      opts = opts || {};
+      var s = EP.sound(adjust, startMeasure, metronome, melody, !!opts.chords);
       if (!s) return null;
       var at = fromMs === null || fromMs === undefined ? s.start : fromMs;
-      PianoPlayer.start(s.midi, at, melody, function () { host.onPlayEnd(); });
-      fine = finePlan();
+      // Measures a to b over and over: from a, the Fine aside.
+      var span = opts.loop ? loopSpan(timemap, opts.loop[0], opts.loop[1]) : null;
+      if (span && (at < span.start || (span.end !== null && at >= span.end))) at = span.start;
+      var count = opts.countIn ? countInAt(timemap, at) : null;
+      PianoPlayer.start(s.midi, at, melody, function () { host.onPlayEnd(); }, count);
+      fine = span ? null : finePlan();
       PianoPlayer.setPlan(fine);
+      PianoPlayer.setLoop(span);
       return { base: s.base, total: s.total, start: s.start, unit: readMarks().unit, quarters: readMarks().quarters };
     },
     /** For checking: how the sound being played ends (see finePlan). */
@@ -725,6 +906,21 @@
     soundAt: function () { return Math.round(PianoPlayer.position()); },
 
     /** Marks the measure playing starts from (an id such as "m3"), or none. */
+    /** Marks measures [a] to [b] (ids such as "m3"), played over and over; null: none. */
+    markLoop: function (a, b) {
+      var old = document.querySelectorAll('#score g.ep-loop');
+      for (var i = 0; i < old.length; i++) old[i].classList.remove('ep-loop');
+      loopIds = a ? [a, b || a] : null;
+      if (!a) return;
+      var from = measureIndex(a), to = measureIndex(b || a);
+      if (from === null || to === null) return;
+      if (to < from) { var t = from; from = to; to = t; }
+      for (var k = from; k <= to; k++) {
+        var m = document.querySelector('#score g.measure[data-id="m' + k + '"]');
+        if (m) m.classList.add('ep-loop');
+      }
+    },
+
     markStart: function (id) {
       startId = id || null;
       var old = document.querySelectorAll('#score g.ep-start');
