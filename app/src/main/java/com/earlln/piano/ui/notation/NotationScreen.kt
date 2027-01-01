@@ -160,8 +160,6 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
     var menuOpen by remember { mutableStateOf(false) }
     var askLeave by remember { mutableStateOf(false) }
     // Leaving with a tempo of one's own: keep it in the score?
-    var askTempo by remember { mutableStateOf(false) }
-    var savingTempo by remember { mutableStateOf(false) }
     var askDelete by remember { mutableStateOf(false) }
     // The song itself: its details, or deleting it (pages and notes), as from the pages.
     var showEditor by remember { mutableStateOf(false) }
@@ -277,11 +275,37 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
     // (a score without one plays at 120).
     fun scoreTempo(): Int = playback.baseBpm ?: vm.score?.firstTempo() ?: 120
 
+    // The tempo chosen for this song, the same on every device: taken up once the score's
+    // own is known, and kept (in its meta.json) on leaving or when the app is put away.
+    var tempoApplied by remember(scoreId) { mutableStateOf(false) }
+    LaunchedEffect(playback.baseBpm, score.meta.playBpm) {
+        val base = playback.baseBpm ?: return@LaunchedEffect
+        if (tempoApplied) return@LaunchedEffect
+        tempoApplied = true
+        score.meta.playBpm?.takeIf { it != base }?.let { player.setTempo(it) }
+    }
+    var tempoSent by remember(scoreId) { mutableStateOf(score.meta.playBpm) }
+    fun keepTempo() {
+        if (!tempoApplied) return
+        val want = playback.bpm?.takeIf { it != playback.baseBpm }
+        if (want == tempoSent) return
+        tempoSent = want
+        ScoreLibrary.savePlayTempo(score.id, want)
+    }
+    val keep by rememberUpdatedState(::keepTempo)
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) keep() }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            keep()
+        }
+    }
+
     fun leave() {
         if (state.editing && state.dirty) askLeave = true
         else if (state.editing) vm.setEditing(false)
-        else if (playback.bpm != null && playback.bpm != scoreTempo()) { player.pause(); askTempo = true }
-        else onBack()
+        else { keepTempo(); onBack() }
     }
     BackHandler { leave() }
 
@@ -643,36 +667,6 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
     }
     if (askDeleteScore) {
         ScoreDeleteDialog(score = score, onDismiss = { askDeleteScore = false })
-    }
-    if (askTempo) {
-        val bpm = playback.bpm
-        val base = scoreTempo()
-        AlertDialog(
-            onDismissRequest = { if (!savingTempo) askTempo = false },
-            title = { Text("바꾼 템포를 저장할까요?") },
-            text = {
-                Text(
-                    "악보 템포 ${playback.unit}=$base → ${playback.unit}=$bpm\n저장하면 음표 악보 파일의 템포 표시가 바뀌고, 다른 기기에서도 이 템포로 연주됩니다." +
-                        if (savingTempo) "\n\n저장하는 중…" else "",
-                )
-            },
-            confirmButton = {
-                Button(enabled = !savingTempo && bpm != null, onClick = {
-                    savingTempo = true
-                    vm.saveTempo(score.id, bpm!!, base) { ok ->
-                        savingTempo = false
-                        askTempo = false
-                        if (ok) onBack()
-                    }
-                }) { Text("저장") }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(enabled = !savingTempo, onClick = { askTempo = false }) { Text("취소") }
-                    TextButton(enabled = !savingTempo, onClick = { askTempo = false; onBack() }) { Text("저장 안 함") }
-                }
-            },
-        )
     }
     if (askDelete) {
         AlertDialog(
