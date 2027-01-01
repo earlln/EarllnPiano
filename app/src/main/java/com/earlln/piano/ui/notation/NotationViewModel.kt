@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.earlln.piano.notation.MusicXml
+import com.earlln.piano.notation.NotMusicXmlException
 
 data class NotationState(
     val loading: Boolean = true,
@@ -95,28 +97,63 @@ class NotationViewModel(application: Application) : AndroidViewModel(application
     }
 
     /**
-     * Reads a MusicXML file the person picked and saves it as the score's notes. Returns
-     * through [onDone] with null on success, or what went wrong.
+     * Reads a MusicXML file the person picked (or was handed by another app) and checks it,
+     * before anything is saved: [onDone] gets what to ask the person about, or what went wrong.
      */
-    fun import(folder: String, title: String, uri: Uri, onDone: (String?) -> Unit) {
+    fun prepareImport(title: String, replaces: Boolean, uri: Uri, onDone: (PendingImport?, String?) -> Unit) {
         val context = getApplication<Application>()
+        prepare(title, replaces, onDone) {
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw IllegalStateException("파일을 열 수 없습니다.")
+            MusicXml.text(bytes)
+        }
+    }
+
+    /** As [prepareImport], for MusicXML text: pasted, or a chat answer with the score in it. */
+    fun prepareImport(title: String, replaces: Boolean, text: String, onDone: (PendingImport?, String?) -> Unit) =
+        prepare(title, replaces, onDone) { text }
+
+    /** As [prepareImport], for a file's bytes (a plain or compressed MusicXML file). */
+    fun prepareImport(title: String, replaces: Boolean, bytes: ByteArray, onDone: (PendingImport?, String?) -> Unit) =
+        prepare(title, replaces, onDone) { MusicXml.text(bytes) }
+
+    private fun prepare(title: String, replaces: Boolean, onDone: (PendingImport?, String?) -> Unit, text: () -> String) {
+        _state.update { it.copy(saving = true) }
+        viewModelScope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    val read = NotationScore.parse(MusicXml.extract(text()))
+                    val notes = read.notes().size
+                    if (notes == 0) throw IllegalStateException("악보에서 음표를 찾지 못했습니다.")
+                    read.ensureIds()
+                    if (read.title().isBlank() && title.isNotBlank()) read.setTitle(title)
+                    PendingImport(
+                        xml = read.toXml(),
+                        title = read.title(),
+                        notes = notes,
+                        badMeasures = read.measureLengthProblems().map { it + 1 },
+                        replaces = replaces,
+                    )
+                } to null
+            } catch (e: Exception) {
+                null to (e.message?.takeIf { it.isNotBlank() }?.let { if (e is NotMusicXmlException || e is IllegalStateException) it else "MusicXML을 읽지 못했습니다: $it" }
+                    ?: "가져오지 못했습니다.")
+            }
+            _state.update { it.copy(saving = false) }
+            onDone(result.first, result.second)
+        }
+    }
+
+    /** Saves what [prepareImport] read as the score's notes. [onDone] gets null, or what went wrong. */
+    fun saveImport(folder: String, pending: PendingImport, onDone: (String?) -> Unit) {
         _state.update { it.copy(saving = true) }
         viewModelScope.launch {
             val error = try {
-                val xml = withContext(Dispatchers.IO) {
-                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                        ?: throw IllegalStateException("파일을 열 수 없습니다.")
-                    val read = NotationScore.fromBytes(bytes)
-                    if (read.notes().isEmpty()) throw IllegalStateException("악보에서 음표를 찾지 못했습니다.")
-                    read.ensureIds()
-                    if (read.title().isBlank() && title.isNotBlank()) read.setTitle(title)
-                    read.toXml()
-                }
-                ScoreLibrary.saveNotation(folder, xml, "음표 악보 가져오기")
+                ScoreLibrary.saveNotation(folder, pending.xml, "음표 악보 가져오기")
                 loadedPath = null
                 null
             } catch (e: Exception) {
-                e.message ?: "가져오지 못했습니다."
+                e.message ?: "저장하지 못했습니다."
             }
             _state.update { it.copy(saving = false) }
             onDone(error)
@@ -275,3 +312,15 @@ class NotationViewModel(application: Application) : AndroidViewModel(application
         is NotationTarget.Measure -> target.measure < s.measureCount
     }
 }
+
+/** MusicXML read and checked, waiting for the person to say to save it. */
+data class PendingImport(
+    val xml: String,
+    val title: String,
+    val notes: Int,
+    /** Measures (1-based) whose notes do not fill the time signature. */
+    val badMeasures: List<Int>,
+    /** The score has notes already, which this takes the place of. */
+    val replaces: Boolean,
+)
+

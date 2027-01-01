@@ -109,6 +109,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.delay
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.ui.platform.LocalClipboardManager
 
 private val Bar = Color(0xFF202124)
 private val BarText = Color(0xFFEEEEEE)
@@ -163,10 +165,30 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
     }
     LaunchedEffect(state.editing) { if (state.editing) player.stop() }
 
+    // MusicXML to take as the notes: read and checked first, saved once the person says so.
+    var pendingImport by remember(scoreId) { mutableStateOf<PendingImport?>(null) }
+    val gotImport: (PendingImport?, String?) -> Unit = { pending, error ->
+        if (error != null) importError = error else pendingImport = pending
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && score != null) {
-            vm.import(score.id, score.title, uri) { error -> importError = error }
+            vm.prepareImport(score.title, score.notation != null, uri, gotImport)
         }
+    }
+    val clipboard = LocalClipboardManager.current
+    fun pasteImport() {
+        val s = score ?: return
+        val text = clipboard.getText()?.text
+        if (text.isNullOrBlank()) importError = "클립보드가 비어 있습니다. MusicXML 글을 복사한 뒤 다시 눌러 주세요."
+        else vm.prepareImport(s.title, s.notation != null, text, gotImport)
+    }
+    // Handed over by another app, and this song chosen for it.
+    LaunchedEffect(scoreId, SharedImport.chosen, score != null) {
+        val s = score ?: return@LaunchedEffect
+        val got = SharedImport.take(scoreId) ?: return@LaunchedEffect
+        player.stop()
+        if (got.text != null) vm.prepareImport(s.title, s.notation != null, got.text, gotImport)
+        else vm.prepareImport(s.title, s.notation != null, got.bytes ?: ByteArray(0), gotImport)
     }
 
     val notationSha = score?.notation?.let { ScoreLibrary.shaOf(it) }
@@ -274,6 +296,12 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
                             menuOpen = false
                             picker.launch(arrayOf("application/vnd.recordare.musicxml+xml", "application/vnd.recordare.musicxml", "application/xml", "text/xml", "application/zip", "application/octet-stream"))
                         })
+                        DropdownMenuItem(
+                            text = { Text("MusicXML 붙여넣기 (클립보드)") },
+                            leadingIcon = { Icon(Icons.Filled.ContentPaste, null) },
+                            enabled = !state.editing,
+                            onClick = { menuOpen = false; pasteImport() },
+                        )
                         if (vm.score != null) {
                             DropdownMenuItem(text = { Text("MusicXML 공유 (MuseScore 등)") }, onClick = {
                                 menuOpen = false
@@ -315,6 +343,7 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
                     onImport = {
                         picker.launch(arrayOf("application/vnd.recordare.musicxml+xml", "application/vnd.recordare.musicxml", "application/xml", "text/xml", "application/zip", "application/octet-stream"))
                     },
+                    onPaste = ::pasteImport,
                 )
                 state.error != null -> Text(state.error!!, Modifier.align(Alignment.Center).padding(24.dp))
                 state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -543,6 +572,44 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
             confirmButton = { TextButton(onClick = { importError = null }) { Text("확인") } },
         )
     }
+    pendingImport?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { if (!state.saving) pendingImport = null },
+            title = { Text(if (pending.replaces) "지금 음표 악보를 바꿀까요?" else "음표 악보로 가져올까요?") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("${pending.title.ifBlank { score.title }} · 음표 ${pending.notes}개")
+                    if (pending.badMeasures.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        val shown = pending.badMeasures.take(15).joinToString(", ") + if (pending.badMeasures.size > 15) " 외 ${pending.badMeasures.size - 15}곳" else ""
+                        Text(
+                            "박자가 맞지 않는 마디: $shown\n" +
+                                "못갖춘마디(첫·끝 마디)라면 괜찮습니다. 아니면 가져온 뒤 ✎ 편집에서 고치거나, AI에게 그 마디를 다시 확인해 달라고 해 주세요.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    if (pending.replaces) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "이 곡에 있던 음표 악보는 새 것으로 바뀝니다. (저장소 기록에는 이전 것이 남습니다)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !state.saving, onClick = {
+                    vm.saveImport(score.id, pending) { error ->
+                        pendingImport = null
+                        if (error != null) importError = error
+                    }
+                }) { Text(if (state.saving) "저장 중…" else if (pending.replaces) "바꾸기" else "가져오기") }
+            },
+            dismissButton = { TextButton(enabled = !state.saving, onClick = { pendingImport = null }) { Text("취소") } },
+        )
+    }
 }
 
 /** The text of a tapped chord symbol as the score is shown, moved to the key on screen. */
@@ -655,18 +722,20 @@ private fun PlayBar(
 }
 
 @Composable
-private fun NoNotation(saving: Boolean, onImport: () -> Unit) {
+private fun NoNotation(saving: Boolean, onImport: () -> Unit, onPaste: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Text("이 곡에는 아직 음표 악보가 없습니다.", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.padding(6.dp))
         Text(
             "악보를 MusicXML(.musicxml / .mxl)로 가져오면 음표·조표·코드·가사까지 원하는 키로 옮겨 보고, " +
-                "잘못 읽힌 곳을 직접 고칠 수 있습니다. MuseScore나 Audiveris 같은 프로그램에서 MusicXML로 내보낸 파일을 쓰면 됩니다.",
+                "잘못 읽힌 곳을 직접 고칠 수 있습니다. MuseScore 같은 프로그램에서 내보낸 파일이나, " +
+                "AI 채팅(Claude·ChatGPT·Gemini 등)이 만들어 준 MusicXML 글을 복사해서 붙여 넣거나 공유로 보내도 됩니다.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.padding(10.dp))
-        Button(onClick = onImport, enabled = !saving) { Text(if (saving) "가져오는 중…" else "MusicXML 가져오기") }
+        Button(onClick = onImport, enabled = !saving) { Text(if (saving) "가져오는 중…" else "MusicXML 파일 가져오기") }
+        OutlinedButton(onClick = onPaste, enabled = !saving) { Text("클립보드에서 붙여넣기") }
     }
 }
 
@@ -962,4 +1031,5 @@ private fun StepButton(label: String, onStep: () -> Unit) {
     }
     TextButton(onClick = { if (!repeated) step(); repeated = false }, interactionSource = source) { Text(label) }
 }
+
 

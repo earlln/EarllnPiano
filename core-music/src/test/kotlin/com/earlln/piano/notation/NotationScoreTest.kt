@@ -320,4 +320,41 @@ class NotationScoreTest {
         assertTrue(xml.contains("<per-minute>100</per-minute>"))
         assertTrue(xml.contains("tempo=\"75\""))
     }
+
+    @Test
+    fun `a chat answer gives the score inside it`() {
+        val answer = """
+            네, 변환한 MusicXML입니다.
+
+            ```xml
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
+            <score-partwise version="4.0">
+              <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+              <part id="P1"><measure number="1">
+                <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+                <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><type>whole</type></note>
+              </measure></part>
+            </score-partwise>
+            ```
+
+            필요하면 더 말씀해 주세요.
+        """.trimIndent()
+        val xml = MusicXml.extract(answer)
+        assertTrue(xml.trimEnd().endsWith("</score-partwise>"))
+        assertFalse(xml.contains("```"))
+        val score = NotationScore.parse(xml)
+        assertEquals(1, score.notes().size)
+        assertTrue(score.measureLengthProblems().isEmpty())
+    }
+
+    @Test
+    fun `an answer cut short or with no score is refused`() {
+        val cut = "```xml\n<score-partwise version=\"4.0\"><part id=\"P1\"><measure number=\"1\">"
+        val e1 = runCatching { MusicXml.extract(cut) }.exceptionOrNull()
+        assertTrue(e1 is NotMusicXmlException)
+        assertTrue(e1!!.message!!.contains("끝까지"))
+        val e2 = runCatching { MusicXml.extract("그냥 글입니다") }.exceptionOrNull()
+        assertTrue(e2 is NotMusicXmlException)
+    }
 }
