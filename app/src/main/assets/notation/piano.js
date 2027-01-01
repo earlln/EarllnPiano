@@ -16,6 +16,8 @@
   var events = [], next = 0, endMs = 0;
   var t0 = 0, from = 0, running = false, pausedAt = null, melodyOn = true;
   var timer = null, sounding = [], onEnd = null;
+  // How playing ends when a Fine ends it (see setPlan).
+  var plan = null;
   var LOOK_MS = 900, TICK_MS = 40;
 
   // ---- reading a MIDI file ----
@@ -325,6 +327,21 @@
       if (e.ms < from - 1) continue;
       sound(e, t0 + (e.ms - from) / 1000);
     }
+    // A D.S. al Fine: at the ending it skips, go back to the Fine's measure; stop after it.
+    if (plan) {
+      if (plan.spliceAt !== null && !plan.spliced && now >= plan.spliceAt) {
+        plan.spliced = true;
+        silence();
+        begin(plan.resumeFrom);
+        return;
+      }
+      if ((plan.spliceAt === null || plan.spliced) && now >= plan.end) {
+        var finished = onEnd;
+        api.stop();
+        if (finished) finished();
+        return;
+      }
+    }
     if (now >= endMs + 400) {
       var done = onEnd;
       api.stop();
@@ -399,7 +416,16 @@
       whenLoaded();
     },
 
+    /**
+     * Where playing ends short of the file's end (a Fine): at [end] ms; with [spliceAt], first
+     * going back from there to [resumeFrom]. Null: played to the end. Set after start().
+     */
+    setPlan: function (p) {
+      plan = p ? { spliceAt: p.spliceAt === undefined ? null : p.spliceAt, resumeFrom: p.resumeFrom, end: p.end, spliced: !!p.spliced } : null;
+    },
+
     stop: function () {
+      plan = null;
       api._token = null;
       running = false;
       clearInterval(timer);
