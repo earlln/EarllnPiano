@@ -56,11 +56,18 @@ sealed interface NotationTarget {
  * A handle on the drawing page, for what the screen asks of it beyond drawing: making the
  * sound of the score and marking what plays. Calls made before the page is up do nothing.
  */
+/** How the notes are laid out: words' size and the room between lines (1: as usual), chord symbols larger. */
+data class NotationLook(val lyricScale: Float = 1f, val spacing: Float = 1f, val bigChords: Boolean = false)
+
 class NotationPage {
     internal var view: WebView? = null
     internal var ready = false
     /** Called when the sound started by the page has played to its end. */
     var onPlayEnd: (() -> Unit)? = null
+    /** A page of the score laid out on A4 as a PNG (base64): its number from 0, of how many. */
+    var onPdfPage: ((Int, Int, String) -> Unit)? = null
+    /** The A4 pages are all given (their count), or what went wrong. */
+    var onPdfDone: ((Int, String?) -> Unit)? = null
 
     /** Runs [js] in the page; [result] gets its value as JSON ("null" if none, or no page). */
     fun run(js: String, result: ((String) -> Unit)? = null) {
@@ -91,6 +98,7 @@ fun NotationWebView(
     keepScroll: Boolean = true,
     page: NotationPage? = null,
     startMeasure: Int? = null,
+    look: NotationLook = NotationLook(),
     onRendered: () -> Unit = {},
 ) {
     val rendered by rememberUpdatedState(onRendered)
@@ -104,6 +112,8 @@ fun NotationWebView(
     bridge.errorListener = { error(it) }
     bridge.renderedListener = { rendered() }
     bridge.playEndListener = { page?.onPlayEnd?.invoke() }
+    bridge.pdfPageListener = { i, n, data -> page?.onPdfPage?.invoke(i, n, data) }
+    bridge.pdfDoneListener = { n, err -> page?.onPdfDone?.invoke(n, err) }
     var webView by remember { mutableStateOf<WebView?>(null) }
 
     AndroidView(
@@ -144,7 +154,7 @@ fun NotationWebView(
 
     // Drawing again only when what is drawn changes; selection alone is just recoloured.
     LaunchedEffect(ready) { page?.ready = ready }
-    LaunchedEffect(ready, xml, zoom, problems) {
+    LaunchedEffect(ready, xml, zoom, problems, look) {
         val view = webView ?: return@LaunchedEffect
         if (!ready) return@LaunchedEffect
         val opts = JSONObject()
@@ -152,6 +162,9 @@ fun NotationWebView(
             .put("zoom", zoom.toDouble())
             .put("keepScroll", keepScroll)
             .put("problems", JSONArray(problems.map { "m$it" }))
+            .put("lyricScale", look.lyricScale.toDouble())
+            .put("spacing", look.spacing.toDouble())
+            .put("bigChords", look.bigChords)
         selection?.let { opts.put("selection", it.toJson()) }
         view.evaluateJavascript("EP.render(${JSONObject.quote(xml)}, $opts)", null)
     }
@@ -175,6 +188,18 @@ class NotationBridge(private val context: android.content.Context) {
     var errorListener: (String) -> Unit = {}
     var renderedListener: () -> Unit = {}
     var playEndListener: () -> Unit = {}
+    var pdfPageListener: (Int, Int, String) -> Unit = { _, _, _ -> }
+    var pdfDoneListener: (Int, String?) -> Unit = { _, _ -> }
+
+    @JavascriptInterface
+    fun pdfPage(index: Int, count: Int, png: String) {
+        main.post { pdfPageListener(index, count, png) }
+    }
+
+    @JavascriptInterface
+    fun pdfDone(count: Int, error: String?) {
+        main.post { pdfDoneListener(count, error?.takeIf { it.isNotEmpty() }) }
+    }
 
     @JavascriptInterface
     fun onReady() {

@@ -70,6 +70,8 @@
   // The score's Fine, D.S. / D.C. and first metronome mark, read from what was drawn.
   var marks = null;
   var host = window.Notation || { onReady: function () {}, onRendered: function () {}, onTap: function () {}, onError: function () {}, onPlayEnd: function () {} };
+  if (!host.pdfPage) host.pdfPage = function () {};
+  if (!host.pdfDone) host.pdfDone = function () {};
   var prepared = null;
   // What was last drawn, to draw it again when the width changes.
   var lastXml = null, drawnWidth = 0, startId = null, resizing = null;
@@ -308,6 +310,121 @@
     return out;
   }
 
+  /**
+   * Where the score slows: rit./rall. and a tempo words and notes with a fermata, measure
+   * by measure, in quarters from the measure's start: {id: [{kind, q, len}]}.
+   */
+  function readTempoMarks() {
+    var out = {}, any = false;
+    try {
+      var doc = new DOMParser().parseFromString(lastXml || '', 'application/xml');
+      var part = doc.getElementsByTagName('part')[0];
+      if (!part) return null;
+      var div = 1, i = 0;
+      for (var m = part.firstElementChild; m; m = m.nextElementSibling) {
+        if (m.nodeName !== 'measure') continue;
+        var id = m.getAttribute('id') || ('m' + i), pos = 0, list = [], lastStart = 0;
+        for (var el = m.firstElementChild; el; el = el.nextElementSibling) {
+          var n = el.nodeName;
+          if (n === 'attributes') { var dv = +(childText(el, 'divisions') || 0); if (dv > 0) div = dv; }
+          else if (n === 'backup') pos -= +(childText(el, 'duration') || 0);
+          else if (n === 'forward') pos += +(childText(el, 'duration') || 0);
+          else if (n === 'direction') {
+            var ws = el.getElementsByTagName('words');
+            for (var w = 0; w < ws.length; w++) {
+              var t = (ws[w].textContent || '').trim();
+              if (/\b(rit|ritard|ritardando|rall|rallentando|riten|ritenuto|allarg)\b/i.test(t)) { list.push({ kind: 'rit', q: pos / div }); any = true; }
+              else if (/a\s*tempo|tempo\s*(i|primo|1)\b/i.test(t)) { list.push({ kind: 'atempo', q: pos / div }); any = true; }
+            }
+          } else if (n === 'note') {
+            if (childEl(el, 'grace')) continue;
+            var dur = +(childText(el, 'duration') || 0);
+            var chord = !!childEl(el, 'chord');
+            var start = chord ? lastStart : pos;
+            if (el.getElementsByTagName('fermata').length) { list.push({ kind: 'fermata', q: start / div, len: dur / div }); any = true; }
+            if (!chord) { lastStart = pos; pos += dur; }
+          }
+        }
+        out[id] = list;
+        i++;
+      }
+    } catch (e) { return null; }
+    return any ? out : null;
+  }
+
+  /**
+   * How playing stretches for the score's rit., a tempo and fermatas, along the sound just
+   * made (repeats played out), for PianoPlayer.setWarp: a rit. slows to 70% over the rest of
+   * its measure and the next, and stays there until an a tempo or a jump; a fermata holds
+   * its note about twice as long. Null: nothing to stretch.
+   */
+  function tempoWarp(map) {
+    var marks = readTempoMarks();
+    if (!marks || !map || !map.length) return null;
+    // Quarters to ms along the map, past its end at its last pace.
+    function msAt(q) {
+      var lo = 0, hi = map.length - 1;
+      if (q <= map[0].qstamp) return map[0].tstamp;
+      while (lo < hi) { var mid = (lo + hi + 1) >> 1; if (map[mid].qstamp <= q) lo = mid; else hi = mid - 1; }
+      var a = map[lo], b = map[lo + 1] || null, p = map[lo - 1] || null;
+      if (b && b.qstamp > a.qstamp) return a.tstamp + (q - a.qstamp) * (b.tstamp - a.tstamp) / (b.qstamp - a.qstamp);
+      var pace = p && a.qstamp > p.qstamp ? (a.tstamp - p.tstamp) / (a.qstamp - p.qstamp) : 500;
+      return a.tstamp + (q - a.qstamp) * pace;
+    }
+    var starts = [], lastQ = 0;
+    for (var i = 0; i < map.length; i++) {
+      if (map[i].qstamp > lastQ) lastQ = map[i].qstamp;
+      if (map[i].measureOn) starts.push({ id: map[i].measureOn.replace(/-rend\d+$/, ''), q: map[i].qstamp });
+    }
+    var rits = [], holds = [];
+    var slow = null; // {from, a, b}: a rit. ramping from ms a to b
+    for (var k = 0; k < starts.length; k++) {
+      var st = starts[k], list = marks[st.id] || [];
+      // A jump (a repeat, a D.S.) starts again at the usual pace.
+      if (slow && k > 0 && measureIndex(st.id) !== measureIndex(starts[k - 1].id) + 1) { slow.end = msAt(st.q); rits.push(slow); slow = null; }
+      for (var j = 0; j < list.length; j++) {
+        var at = msAt(st.q + list[j].q);
+        if (list[j].kind === 'rit' && !slow) {
+          var endQ = k + 2 < starts.length ? starts[k + 2].q : lastQ + 4;
+          slow = { a: at, b: Math.max(at + 1, msAt(endQ)), end: null };
+        } else if (list[j].kind === 'atempo' && slow) {
+          slow.end = at; rits.push(slow); slow = null;
+        } else if (list[j].kind === 'fermata') {
+          holds.push({ a: at, b: msAt(st.q + list[j].q + list[j].len) });
+        }
+      }
+    }
+    if (slow) { slow.end = Infinity; rits.push(slow); }
+    if (!rits.length && !holds.length) return null;
+    // Where the pace changes: every step of a ramp, the end of a slow stretch, each fermata.
+    var STEPS = 12, pts = [0];
+    rits.forEach(function (r) {
+      for (var s = 0; s <= STEPS; s++) pts.push(r.a + (r.b - r.a) * s / STEPS);
+      if (r.end !== Infinity) pts.push(r.end);
+    });
+    holds.forEach(function (h) { pts.push(h.a, h.b); });
+    pts.sort(function (x, y) { return x - y; });
+    pts = pts.filter(function (v, idx) { return idx === 0 || v - pts[idx - 1] > 0.5; });
+    function stretchAt(t) {
+      var rate = 1;
+      rits.forEach(function (r) {
+        if (t < r.a || t >= r.end) return;
+        var f = Math.min(1, (t - r.a) / (r.b - r.a));
+        rate = Math.min(rate, 1 - 0.3 * f);
+      });
+      var s = 1 / rate;
+      holds.forEach(function (h) { if (t >= h.a && t < h.b) s *= 2; });
+      return s;
+    }
+    var out = { pts: [], s: [] };
+    for (var x = 0; x < pts.length; x++) {
+      var mid = x + 1 < pts.length ? (pts[x] + pts[x + 1]) / 2 : pts[x] + 1;
+      out.pts.push(pts[x]);
+      out.s.push(stretchAt(mid));
+    }
+    return out;
+  }
+
   function lowest(pc, from) { return from + ((pc - from) % 12 + 12) % 12; }
 
   /**
@@ -425,6 +542,34 @@
     var out = '';
     for (var n = 0; n < b.length; n += 8192) out += String.fromCharCode.apply(null, b.slice(n, n + 8192));
     return btoa(out);
+  }
+
+  /**
+   * Chord symbols drawn up to [k] times as large and bold, grown up and to the right from
+   * where they start, as far as the next symbol on the line leaves room.
+   */
+  function enlargeChords(k) {
+    var all = document.querySelectorAll('#score g.harm'), items = [];
+    for (var i = 0; i < all.length; i++) {
+      try {
+        var b = all[i].getBBox();
+        if (!b.width) continue;
+        all[i].style.fontWeight = 'bold';
+        b = all[i].getBBox();
+        items.push({ el: all[i], b: b, sys: closestG(all[i], 'system') });
+      } catch (e) { /* as drawn */ }
+    }
+    items.sort(function (x, y) { return x.b.x - y.b.x; });
+    for (var j = 0; j < items.length; j++) {
+      var it = items[j], room = Infinity;
+      for (var n = j + 1; n < items.length; n++) {
+        if (items[n].sys === it.sys) { room = items[n].b.x - it.b.x; break; }
+      }
+      var f = Math.max(1, Math.min(k, (room - it.b.height * 0.3) / it.b.width));
+      if (f <= 1.01) continue;
+      var x = it.b.x, y = it.b.y + it.b.height;
+      it.el.setAttribute('transform', 'translate(' + x + ' ' + y + ') scale(' + f + ') translate(' + (-x) + ' ' + (-y) + ')');
+    }
   }
 
   function lines() { return document.querySelectorAll('#score g.system'); }
@@ -743,7 +888,8 @@
           pageWidth: Math.round(width * 100 / scale), pageHeight: 60000, adjustPageHeight: true,
           scale: scale, breaks: 'auto', footer: 'none', header: 'auto', svgHtml5: true,
           pageMarginLeft: 40, pageMarginRight: 40, pageMarginTop: 40, pageMarginBottom: 40,
-          lyricSize: 4.5, harmFont: 'Times', spacingSystem: 14
+          lyricSize: 4.5 * (opts.lyricScale || 1), harmFont: 'Times',
+          spacingSystem: Math.round(14 * (opts.spacing || 1) + (opts.bigChords ? 4 : 0))
         });
         if (!tk.loadData(xml)) throw new Error('load');
         var out = '';
@@ -754,6 +900,7 @@
         marks = null;
         fine = null;
         document.getElementById('score').innerHTML = out;
+        if (opts.bigChords) enlargeChords(1.45);
         document.getElementById('status').textContent = '';
         last = opts;
         curSys = null;
@@ -909,6 +1056,7 @@
       fine = span ? null : finePlan();
       PianoPlayer.setPlan(fine);
       PianoPlayer.setLoop(span);
+      PianoPlayer.setWarp(tempoWarp(timemap));
       loopNow = span ? { start: span.start, end: span.end, first: opts.loop[0] } : null;
       return { base: s.base, total: s.total, start: s.start, unit: readMarks().unit, quarters: readMarks().quarters };
     },
@@ -935,6 +1083,49 @@
 
     /** Marks the measure playing starts from (an id such as "m3"), or none. */
     /** Marks measures [a] to [b] (ids such as "m3"), played over and over; null: none. */
+    /**
+     * Lays the score as drawn (its key, its verse) out on A4 pages and hands each to the app
+     * as a PNG (Notation.pdfPage), then Notation.pdfDone. The screen is drawn again after.
+     */
+    makePdf: function () {
+      if (!tk || !last || !lastXml) { host.pdfDone(0, '악보가 아직 그려지지 않았습니다.'); return; }
+      var opts = last, pages = [];
+      try {
+        tk.setOptions({
+          pageWidth: 2100, pageHeight: 2970, adjustPageHeight: false, scale: 45, breaks: 'auto',
+          footer: 'none', header: 'auto', pageMarginLeft: 80, pageMarginRight: 80, pageMarginTop: 80, pageMarginBottom: 80,
+          lyricSize: 4.5 * (opts.lyricScale || 1), spacingSystem: Math.round(14 * (opts.spacing || 1))
+        });
+        tk.loadData(lastXml);
+        for (var p = 1; p <= tk.getPageCount(); p++) pages.push(tk.renderToSVG(p));
+      } catch (e) {
+        host.pdfDone(0, String(e && e.message || e));
+        EP.render(lastXml, opts, true);
+        return;
+      }
+      EP.render(lastXml, opts, true);
+      var W = 1240, H = 1754, i = 0;
+      function nextPage() {
+        if (i >= pages.length) { host.pdfDone(pages.length, ''); return; }
+        var img = new Image();
+        img.onload = function () {
+          var c = document.createElement('canvas');
+          c.width = W; c.height = H;
+          var g = c.getContext('2d');
+          g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+          g.drawImage(img, 0, 0, W, H);
+          host.pdfPage(i, pages.length, c.toDataURL('image/png').replace(/^data:image\/png;base64,/, ''));
+          i++;
+          setTimeout(nextPage, 0);
+        };
+        img.onerror = function () { host.pdfDone(0, '페이지 그림을 만들지 못했습니다.'); };
+        var svg = pages[i];
+        if (svg.indexOf('xmlns=') < 0) svg = svg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+      }
+      nextPage();
+    },
+
     markLoop: function (a, b) {
       var old = document.querySelectorAll('#score g.ep-loop');
       for (var i = 0; i < old.length; i++) old[i].classList.remove('ep-loop');

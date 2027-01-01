@@ -62,8 +62,20 @@ class NotationScore private constructor(private val doc: Document) {
     fun copy(): NotationScore = parse(toXml())
 
     /** The text to draw: the same score without part names, which only crowd a phone screen. */
-    fun displayXml(): String {
+    /** The score to draw: no part names; with [verse], only that verse's words, on the first line. */
+    fun displayXml(verse: Int? = null): String {
         val shown = copy()
+        if (verse != null) {
+            shown.parts.forEach { part ->
+                shown.measures(part).forEach { m ->
+                    m.children("note").forEach { n ->
+                        n.children("lyric").forEach { l ->
+                            if (verseOf(l) != verse) l.remove() else l.setAttribute("number", "1")
+                        }
+                    }
+                }
+            }
+        }
         shown.root.child("part-list")?.children("score-part")?.forEach { part ->
             listOf("part-name", "part-abbreviation").forEach { name ->
                 part.child(name)?.let { it.textContent = ""; it.setAttribute("print-object", "no") }
@@ -273,6 +285,30 @@ class NotationScore private constructor(private val doc: Document) {
         normalizeMeasure(measures(parts[p])[m])
     }
 
+    /**
+     * Sets a note to the key [midi] of a keyboard (a rest becomes a note): a white key is
+     * its own letter, a black key is spelled with sharps in a sharp or plain key, flats in a
+     * flat key.
+     */
+    fun setPitchMidi(id: String, midi: Int) {
+        val (el, _, _) = locate(id) ?: return
+        if (el.child("rest") != null) toggleRest(id)
+        val pitch = el.child("pitch") ?: return
+        val measure = el.parentNode as Element
+        val fifths = fifthsBefore(measure)
+        val pc = Math.floorMod(midi, 12)
+        val octaveOf = { letter: Int, alter: Int -> Math.floorDiv(midi - alter - WHITE_PC[letter], 12) - 1 }
+        val white = WHITE_PC.indexOf(pc)
+        val (letter, alter) = when {
+            white >= 0 -> white to 0
+            fifths < 0 -> WHITE_PC.indexOf(pc + 1) to -1
+            else -> WHITE_PC.indexOf(pc - 1) to 1
+        }
+        writePitch(pitch, letter, alter, octaveOf(letter, alter))
+        el.removeChildren("accidental")
+        normalizeMeasure(measure)
+    }
+
     /** Adds a note just after [id] (after its whole chord), a copy of it without words; returns its id. */
     fun insertAfter(id: String): String? {
         val (el, _, _) = locate(id) ?: return null
@@ -285,6 +321,72 @@ class NotationScore private constructor(private val doc: Document) {
         last.parentNode.insertBefore(copy, last.nextSibling)
         normalizeMeasure(last.parentNode as Element)
         return newId
+    }
+
+    /**
+     * Adds an empty measure (a whole-measure rest in the time then in force) right after
+     * measure [after], in every part; returns the new measure's index.
+     */
+    fun insertMeasure(after: Int): Int {
+        require(after in 0 until measureCount) { "마디를 찾을 수 없습니다." }
+        parts.forEach { part ->
+            val list = measures(part)
+            var divisions = 1
+            var quarters = 4.0
+            for (m in list.take(after + 1)) {
+                m.children("attributes").forEach { at ->
+                    at.childText("divisions")?.toIntOrNull()?.let { divisions = it }
+                    at.child("time")?.let { t -> timeQuarters(t)?.let { quarters = it } }
+                }
+            }
+            val measure = doc.createElement("measure")
+            val note = doc.createElement("note")
+            note.appendChild(doc.createElement("rest").also { it.setAttribute("measure", "yes") })
+            note.appendChild(doc.createElement("duration").also { it.textContent = Math.round(quarters * divisions).toString() })
+            note.appendChild(doc.createElement("voice").also { it.textContent = "1" })
+            measure.appendChild(note)
+            val before = list[after]
+            part.insertBefore(measure, before.nextSibling)
+            renumber(part)
+        }
+        ensureIds()
+        return after + 1
+    }
+
+    /**
+     * Removes measure [index] from every part. The first measure's key, time and clef go on
+     * to the measure after it. Returns the index of the measure to select next.
+     */
+    fun deleteMeasure(index: Int): Int {
+        require(measureCount > 1) { "마디가 하나뿐이라 지울 수 없습니다." }
+        require(index in 0 until measureCount) { "마디를 찾을 수 없습니다." }
+        parts.forEach { part ->
+            val list = measures(part)
+            val start = list.first().getAttribute("number").toIntOrNull() ?: 1
+            val gone = list[index]
+            if (index == 0) {
+                val next = list[1]
+                val first = next.childElements().firstOrNull { it.tagName != "print" }
+                gone.children("attributes").forEach { at ->
+                    val copy = at.cloneNode(true) as Element
+                    if (first != null) next.insertBefore(copy, first) else next.appendChild(copy)
+                }
+            }
+            part.removeChild(gone)
+            renumber(part, start)
+        }
+        ensureIds()
+        return index.coerceAtMost(measureCount - 1)
+    }
+
+    /** Numbers the measures of [part] one after another from the first one's number. */
+    private fun renumber(part: Element, from: Int? = null) {
+        val list = measures(part)
+        var n = from ?: list.firstOrNull()?.getAttribute("number")?.toIntOrNull() ?: 1
+        list.forEach { m ->
+            m.setAttribute("number", n.toString())
+            n++
+        }
     }
 
     /** Removes a note; returns the id of the note to select next (the one after it, else before). */
@@ -849,6 +951,9 @@ class NotationScore private constructor(private val doc: Document) {
         private val KIND_BY_SUFFIX: Map<String, String> =
             KIND_SUFFIX.entries.filter { it.key != "none" }.associate { (k, v) -> v to k } +
                 mapOf("min" to "minor", "-" to "minor", "M7" to "major-seventh", "sus" to "suspended-fourth", "+" to "augmented")
+
+        /** The pitch class of each letter, C to B. */
+        private val WHITE_PC = listOf(0, 2, 4, 5, 7, 9, 11)
 
         fun keyAlter(fifths: Int, letter: Int): Int = when {
             fifths > 0 && SHARP_ORDER.take(fifths.coerceAtMost(7)).contains(letter) -> 1
