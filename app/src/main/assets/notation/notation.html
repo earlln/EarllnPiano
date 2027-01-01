@@ -49,7 +49,7 @@
   var curSys = null, previewFor = null, jumpTo = null, mapAt = 0, mapMeasure = null;
   var LOOK_QUARTERS = 2;
   // How far ahead a jump gets its arrow, in quarters, and the arrow being shown.
-  var ARROW_QUARTERS = 4, arrowKey = null, arrowGone = null;
+  var ARROW_QUARTERS = 4, arrowKey = null, arrowGone = null, arrowArgs = null;
   // A D.S. or D.C. al Fine, as the sound being played ends it (see finePlan).
   var fine = null;
   // The measures marked as played over and over, kept across drawings.
@@ -823,7 +823,7 @@
   function followArrow(ms) {
     var jump = nextJump(ms);
     if (jump) {
-      if (jump.key !== arrowKey) { showArrow(jump.from, jump.to); arrowKey = jump.key; }
+      if (jump.key !== arrowKey) { arrowArgs = [jump.from, jump.to]; showArrow(jump.from, jump.to); arrowKey = jump.key; }
       return;
     }
     if (arrowKey && !arrowGone) {
@@ -832,22 +832,95 @@
   }
 
   /**
-   * Just before a jump to a line off screen, the page goes there ahead of the sound, and
-   * the line still being played stays in view in a band along the bottom, its notes
-   * marked as they sound, until the jump.
+   * Just before a jump to a line other than the next, the score is folded like paper: the
+   * lines between the line being played and the line it jumps to are hidden, and the later
+   * of the two is drawn right under the earlier, a dashed fold between them, the pair in the
+   * middle of the screen. Unfolded when the jump has come.
    */
   function lookAhead(ms) {
     var jump = jumpTarget(ms);
     if (!jump) { if (previewFor) hidePreview(); return; }
     if (previewFor === curSys && jumpTo === jump.sys) return;
-    var r = jump.sys.getBoundingClientRect();
-    // Already on screen with the line being played: nothing to move.
-    if (r.top >= 0 && r.bottom <= window.innerHeight) { hidePreview(); return; }
-    showPreview(curSys, jump.measure, jump.back);
+    hidePreview();
+    if (!foldLines(curSys, jump.sys, jump.back)) {
+      var r = jump.sys.getBoundingClientRect();
+      // Already on screen with the line being played: nothing to move.
+      if (r.top >= 0 && r.bottom <= window.innerHeight) return;
+      showPreview(curSys, jump.measure, jump.back);
+      keepLineInView(jump.sys);
+    }
+    previewFor = curSys;
     jumpTo = jump.sys;
     if (jump.measure) jump.measure.classList.add('ep-target');
-    keepLineInView(jump.sys);
     placePreview();
+  }
+
+  // The fold made by foldLines: {mover, hidden, marker, dy (screen px), back}.
+  var fold = null;
+
+  /** Folds the score so [cur] and [target] lie together (see lookAhead); false if it cannot. */
+  function foldLines(cur, target, back) {
+    if (!cur || !target || cur.parentNode !== target.parentNode) return false;
+    var all = lines(), a = lineIndex(cur), b = lineIndex(target);
+    if (a < 0 || b < 0 || Math.abs(a - b) < 2) return false;
+    var upper = back ? target : cur, lower = back ? cur : target;
+    var ub = upper.getBBox(), lb = lower.getBBox(), ur = upper.getBoundingClientRect(), lr = lower.getBoundingClientRect();
+    if (!ub.height || !lb.height) return false;
+    var px = ur.height / ub.height;         // screen px to a unit of the drawing
+    var gap = ub.height * 0.12;
+    var dy = ub.y + ub.height + gap - lb.y;  // the lower line moved up under the upper one
+    var hidden = [];
+    for (var i = Math.min(a, b) + 1; i < Math.max(a, b); i++) {
+      all[i].style.transition = 'opacity .25s';
+      all[i].style.opacity = '0';
+      hidden.push(all[i]);
+    }
+    lower.style.transition = 'transform .35s ease-out';
+    lower.style.transform = 'translate(0px, ' + dy + 'px)';
+    // The fold: a dashed line where the hidden lines are.
+    var ns = 'http://www.w3.org/2000/svg', y = ub.y + ub.height + gap / 2;
+    var marker = document.createElementNS(ns, 'line');
+    marker.setAttribute('x1', Math.min(ub.x, lb.x));
+    marker.setAttribute('x2', Math.max(ub.x + ub.width, lb.x + lb.width));
+    marker.setAttribute('y1', y);
+    marker.setAttribute('y2', y);
+    marker.setAttribute('stroke', '#90A4AE');
+    marker.setAttribute('stroke-width', Math.max(1, 1.5 / px));
+    marker.setAttribute('stroke-dasharray', (8 / px) + ' ' + (6 / px));
+    marker.setAttribute('class', 'ep-fold');
+    upper.parentNode.appendChild(marker);
+    fold = { mover: lower, hidden: hidden, marker: marker, dy: dy * px, back: back };
+    // The two lines together in the middle of the screen.
+    var top = ur.top, height = ur.height + gap * px + lr.height;
+    var move = Math.round(top + height / 2 - window.innerHeight / 2);
+    if (Math.abs(move) >= 8) window.scrollTo({ top: Math.max(0, window.scrollY + move), behavior: 'smooth' });
+    // The jump arrow, drawn again where the lines now are.
+    setTimeout(function () {
+      if (!fold || !arrowArgs || !arrowKey) return;
+      var key = arrowKey;
+      showArrow(arrowArgs[0], arrowArgs[1]);
+      arrowKey = key;
+    }, 400);
+    return true;
+  }
+
+  /** Lays the folded lines back where they belong. */
+  function unfold() {
+    var f = fold;
+    if (!f) return;
+    fold = null;
+    if (f.marker.parentNode) f.marker.parentNode.removeChild(f.marker);
+    f.hidden.forEach(function (el) { el.style.opacity = ''; });
+    if (!f.back && f.mover.isConnected) {
+      // Jumped ahead onto the line that was moved up: it goes back down with the page, so
+      // it stays where the eye is.
+      f.mover.style.transition = 'none';
+      f.mover.style.transform = '';
+      window.scrollTo(0, Math.max(0, window.scrollY - f.dy));
+    } else {
+      f.mover.style.transform = '';
+    }
+    if (arrowKey) hideArrow(true);
   }
 
   function showPreview(sys, measure, back) {
@@ -888,6 +961,7 @@
   }
 
   function hidePreview() {
+    unfold();
     var old = document.getElementById('ep-preview');
     if (old) old.parentNode.removeChild(old);
     var targets = document.querySelectorAll('#score g.ep-target');

@@ -36,6 +36,8 @@ import kotlinx.coroutines.launch
 
 /** The editable fields of meta.json, with which ones were filled in automatically. */
 class MetaForm(meta: ScoreMeta) {
+    /** Fields the form does not show, kept as they were. */
+    private val kept = meta
     var title by mutableStateOf(meta.title)
     var artist by mutableStateOf(meta.artist)
     var key by mutableStateOf(meta.key)
@@ -46,7 +48,7 @@ class MetaForm(meta: ScoreMeta) {
     /** Fields the reader filled, shown in yellow until the user touches them. */
     var auto by mutableStateOf(setOf<String>())
 
-    fun toMeta() = ScoreMeta(
+    fun toMeta() = kept.copy(
         title = title.trim(),
         artist = artist.trim(),
         key = key.trim(),

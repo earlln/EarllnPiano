@@ -19,6 +19,12 @@ data class ScoreMeta(
     val chords: List<String> = emptyList(),
     val tags: List<String> = emptyList(),
     val notes: String = "",
+    /**
+     * The tempo the song is played at in the notes screen, in the beats of the score's own
+     * tempo mark; null: the score's own. Kept here so every device plays it alike (an
+     * addition of this app's; Earlln Sheet Music leaves it out).
+     */
+    val playBpm: Int? = null,
 )
 
 /** One page of a score: an image, or a whole PDF that unfolds into pages when opened. */

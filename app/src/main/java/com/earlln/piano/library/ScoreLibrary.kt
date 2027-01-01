@@ -15,6 +15,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.URLEncoder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /** What the library screens show: the scores, and how fresh the list is. */
 data class LibraryState(
@@ -327,6 +330,22 @@ object ScoreLibrary {
             _state.value.scores.firstOrNull { it.id == folder }
         }
 
+    private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Keeps [bpm] as the tempo [folder] is played at (null: the score's own), for every
+     * device, in the background: a screen that is closing need not wait. Left as it was if
+     * it cannot be saved now.
+     */
+    fun savePlayTempo(folder: String, bpm: Int?) {
+        background.launch {
+            runCatching {
+                val meta = _state.value.scores.firstOrNull { it.id == folder }?.meta ?: return@runCatching
+                if (meta.playBpm != bpm) updateMeta(folder, meta.copy(playBpm = bpm))
+            }
+        }
+    }
+
     /** Rewrites a score's meta.json. */
     suspend fun updateMeta(folder: String, meta: ScoreMeta): Score? = withContext(Dispatchers.IO) {
         lock.withLock { guard {
@@ -604,6 +623,7 @@ object ScoreLibrary {
             chords = list("chords"),
             tags = list("tags"),
             notes = json.optString("notes"),
+            playBpm = json.optInt("playBpm", 0).takeIf { it > 0 },
         )
     }
 
@@ -616,6 +636,7 @@ object ScoreLibrary {
             .put("chords", JSONArray(meta.chords))
             .put("tags", JSONArray(meta.tags))
             .put("notes", meta.notes)
+        meta.playBpm?.let { json.put("playBpm", it) }
         return (json.toString(2) + "\n").toByteArray(Charsets.UTF_8)
     }
 
