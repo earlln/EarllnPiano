@@ -582,8 +582,8 @@
    * Chord symbols drawn up to [k] times as large and bold, grown up and to the right from
    * where they start, as far as the next symbol on the line leaves room.
    */
-  function enlargeChords(k) {
-    var all = document.querySelectorAll('#score g.harm'), items = [];
+  function enlargeChords(k, root) {
+    var all = (root || document.getElementById('score')).querySelectorAll('g.harm'), items = [];
     for (var i = 0; i < all.length; i++) {
       try {
         var b = all[i].getBBox();
@@ -1122,13 +1122,29 @@
      * as a PNG (Notation.pdfPage), then Notation.pdfDone. The screen is drawn again after.
      */
     makePdf: function () {
+      // A page laid out off screen, so its chord symbols can be measured and enlarged as on screen.
+      function withBigChords(svg) {
+        var box = document.createElement('div');
+        box.style.cssText = 'position:absolute;left:-100000px;top:0;visibility:hidden;';
+        box.innerHTML = svg;
+        document.body.appendChild(box);
+        try {
+          enlargeChords(1.45, box);
+          var el = box.querySelector('svg');
+          return el ? new XMLSerializer().serializeToString(el) : svg;
+        } catch (e) {
+          return svg;
+        } finally {
+          document.body.removeChild(box);
+        }
+      }
       if (!tk || !last || !lastXml) { host.pdfDone(0, '악보가 아직 그려지지 않았습니다.'); return; }
       var opts = last, pages = [];
       try {
         tk.setOptions({
           pageWidth: 2100, pageHeight: 2970, adjustPageHeight: false, scale: 45, breaks: 'auto',
           footer: 'none', header: 'auto', pageMarginLeft: 80, pageMarginRight: 80, pageMarginTop: 80, pageMarginBottom: 80,
-          lyricSize: 4.5 * (opts.lyricScale || 1), spacingSystem: Math.round(14 * (opts.spacing || 1))
+          lyricSize: 4.5 * (opts.lyricScale || 1), spacingSystem: Math.round(14 * (opts.spacing || 1) + (opts.bigChords ? 4 : 0))
         });
         tk.loadData(lastXml);
         for (var p = 1; p <= tk.getPageCount(); p++) pages.push(tk.renderToSVG(p));
@@ -1154,6 +1170,7 @@
         };
         img.onerror = function () { host.pdfDone(0, '페이지 그림을 만들지 못했습니다.'); };
         var svg = pages[i];
+        if (opts.bigChords) svg = withBigChords(svg);
         if (svg.indexOf('xmlns=') < 0) svg = svg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
         img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
       }
