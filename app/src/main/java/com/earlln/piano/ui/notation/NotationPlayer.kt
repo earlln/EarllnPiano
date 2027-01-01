@@ -27,6 +27,8 @@ data class PlaybackState(
     val chords: Boolean = false,
     /** How loud the accompaniment is against the tune: 0 to 1.5, 1 as made. */
     val chordVolume: Float = 1f,
+    /** How the accompaniment plays the chords: held ("block") or broken into eighths ("arpeggio"). */
+    val chordStyle: String = "block",
     /** A measure of clicks before playing starts. */
     val countIn: Boolean = false,
     /** Measures (0-based, first to last) played over and over; null: played through. */
@@ -52,6 +54,7 @@ class NotationPlayer(
         melody = prefs.getBoolean(KEY_MELODY, true),
         chords = prefs.getBoolean(KEY_CHORDS, false),
         chordVolume = prefs.getFloat(KEY_CHORD_VOLUME, 1f),
+        chordStyle = prefs.getString(KEY_CHORD_STYLE, "block") ?: "block",
         countIn = prefs.getBoolean(KEY_COUNT_IN, false),
     )
         private set(value) {
@@ -142,6 +145,13 @@ class NotationPlayer(
         page.run("EP.chordLevel($v)")
     }
 
+    /** Held chords or arpeggios; kept for the next time. Playing goes on from where it is. */
+    fun setChordStyle(style: String) {
+        prefs.edit().putString(KEY_CHORD_STYLE, style).apply()
+        state = state.copy(chordStyle = style)
+        remake()
+    }
+
     /** A measure of clicks before playing starts, or not; kept for the next time. */
     fun setCountIn(on: Boolean) {
         prefs.edit().putBoolean(KEY_COUNT_IN, on).apply()
@@ -208,6 +218,7 @@ class NotationPlayer(
         val measure = startMeasure?.let { JSONObject.quote("m$it") } ?: "null"
         val opts = JSONObject()
             .put("chords", state.chords)
+            .put("chordStyle", state.chordStyle)
             // Counted in when playing starts, not when it goes on after a change.
             .put("countIn", state.countIn && atMs == null)
         state.loop?.let { opts.put("loop", org.json.JSONArray().put("m${it.first}").put("m${it.last}")) }
@@ -236,6 +247,7 @@ class NotationPlayer(
         const val KEY_MELODY = "melody"
         const val KEY_CHORDS = "chords"
         const val KEY_CHORD_VOLUME = "chordVolume"
+        const val KEY_CHORD_STYLE = "chordStyle"
         const val KEY_COUNT_IN = "countIn"
     }
 

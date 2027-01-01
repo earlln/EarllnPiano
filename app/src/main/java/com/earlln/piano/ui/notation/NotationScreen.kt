@@ -518,6 +518,7 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
                 onMelody = player::setMelody,
                 onChords = player::setChords,
                 onChordVolume = player::setChordVolume,
+                onChordStyle = player::setChordStyle,
                 onCountIn = player::setCountIn,
                 looping = looping,
                 onLooping = { on ->
@@ -807,6 +808,7 @@ private fun PlayBar(
     onMelody: (Boolean) -> Unit,
     onChords: (Boolean) -> Unit,
     onChordVolume: (Float) -> Unit,
+    onChordStyle: (String) -> Unit,
     onCountIn: (Boolean) -> Unit,
     looping: Boolean,
     onLooping: (Boolean) -> Unit,
@@ -864,6 +866,13 @@ private fun PlayBar(
         if (playback.chords) {
             // The accompaniment's loudness, against the tune; heard at once.
             var level by remember(playback.chordVolume) { mutableStateOf(playback.chordVolume) }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
+                Text("반주", style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.padding(3.dp))
+                FilterChip(selected = playback.chordStyle != "arpeggio", onClick = { onChordStyle("block") }, label = { Text("길게") })
+                Spacer(Modifier.padding(2.dp))
+                FilterChip(selected = playback.chordStyle == "arpeggio", onClick = { onChordStyle("arpeggio") }, label = { Text("아르페지오") })
+            }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
                 Text("반주 음량", style = MaterialTheme.typography.labelMedium)
                 Slider(

@@ -432,7 +432,7 @@
    * (repeats played out): the bass note and the chord, struck where each symbol stands and
    * again at the start of every measure it carries on into. [{q, end, note, vel}], in quarters.
    */
-  function accompaniment(map) {
+  function accompaniment(map, style) {
     var hs = readHarmonies();
     if (!hs.order.length) return [];
     // The chord sounding as each measure starts, as the score is written.
@@ -461,6 +461,7 @@
       }
     }
     var notes = [];
+    if (style === 'arpeggio') return arpeggios(strikes);
     for (var y = 0; y < strikes.length; y++) {
       var c = strikes[y].chord, seen = {};
       notes.push({ q: strikes[y].q, end: strikes[y].end, note: lowest(c.bass, 40), vel: 84 });
@@ -469,6 +470,39 @@
         if (seen[n]) continue;
         seen[n] = true;
         notes.push({ q: strikes[y].q + 0.02, end: strikes[y].end, note: n, vel: 70 });
+      }
+    }
+    return notes;
+  }
+
+  /**
+   * The chords broken into eighth notes: the bass on the chord's first beat, then its tones
+   * up from the root (about G2 to F#3) to the octave and back down (3-5-8-5-3-1…), each
+   * held on as with the pedal until the chord changes.
+   */
+  function arpeggios(strikes) {
+    var notes = [];
+    for (var y = 0; y < strikes.length; y++) {
+      var st = strikes[y], c = st.chord, seen = {}, tones = [];
+      notes.push({ q: st.q, end: st.end, note: lowest(c.bass, 36), vel: 82 });
+      // From the root, about G2 to F#3, and the other tones above it within the octave.
+      var root = lowest(c.tones[0], 43);
+      for (var z = 0; z < c.tones.length; z++) {
+        var n = lowest(c.tones[z], root);
+        if (!seen[n]) { seen[n] = true; tones.push(n); }
+      }
+      tones.sort(function (a, b) { return a - b; });
+      if (tones.length > 4) tones = tones.slice(0, 4);
+      var up = tones.concat([tones[0] + 12]);
+      var cycle = up.concat(up.slice(1, up.length - 1).reverse());
+      var len = st.end - st.q;
+      if (len < 0.5 - 1e-6) {
+        for (var b = 0; b < tones.length; b++) notes.push({ q: st.q + 0.02, end: st.end, note: tones[b], vel: 64 });
+        continue;
+      }
+      // The root comes with the bass: the broken chord starts on the next tone.
+      for (var k = 1, i = 1; k * 0.5 < len - 1e-6; k++, i++) {
+        notes.push({ q: st.q + k * 0.5, end: st.end, note: cycle[i % cycle.length], vel: i % cycle.length === 0 ? 70 : 62 });
       }
     }
     return notes;
@@ -965,7 +999,7 @@
      * total: length in ms, start: when measure [startMeasure] (an id such as "m3") is
      * first reached, in ms}. Null if nothing is drawn.
      */
-    sound: function (adjust, startMeasure, metronome, melody, chords) {
+    sound: function (adjust, startMeasure, metronome, melody, chords, chordStyle) {
       if (!tk || !last) return null;
       tk.setOptions({ midiTempoAdjustment: adjust || 1 });
       var midi = tk.renderToMIDI();
@@ -974,7 +1008,7 @@
       mapMeasure = null;
       if (metronome || melody === false || chords) {
         try {
-          midi = withClicks(midi, metronome ? beats(timemap) : [], melody !== false, chords ? accompaniment(timemap) : []);
+          midi = withClicks(midi, metronome ? beats(timemap) : [], melody !== false, chords ? accompaniment(timemap, chordStyle) : []);
         } catch (e) { /* the plain sound rather than none */ }
       }
       var first = timemap.length ? timemap[0] : {}, end = timemap.length ? timemap[timemap.length - 1] : {};
@@ -1045,7 +1079,7 @@
      */
     startSound: function (adjust, startMeasure, metronome, melody, fromMs, opts) {
       opts = opts || {};
-      var s = EP.sound(adjust, startMeasure, metronome, melody, !!opts.chords);
+      var s = EP.sound(adjust, startMeasure, metronome, melody, !!opts.chords, opts.chordStyle);
       if (!s) return null;
       var at = fromMs === null || fromMs === undefined ? s.start : fromMs;
       // Measures a to b over and over: from a, the Fine aside.
