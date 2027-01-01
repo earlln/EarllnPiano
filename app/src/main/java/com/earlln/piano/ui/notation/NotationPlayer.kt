@@ -25,6 +25,8 @@ data class PlaybackState(
     val melody: Boolean = true,
     /** The chord symbols played as a left-hand accompaniment. */
     val chords: Boolean = false,
+    /** How loud the accompaniment is against the tune: 0 to 1.5, 1 as made. */
+    val chordVolume: Float = 1f,
     /** A measure of clicks before playing starts. */
     val countIn: Boolean = false,
     /** Measures (0-based, first to last) played over and over; null: played through. */
@@ -49,6 +51,7 @@ class NotationPlayer(
         metronome = prefs.getBoolean(KEY_METRONOME, false),
         melody = prefs.getBoolean(KEY_MELODY, true),
         chords = prefs.getBoolean(KEY_CHORDS, false),
+        chordVolume = prefs.getFloat(KEY_CHORD_VOLUME, 1f),
         countIn = prefs.getBoolean(KEY_COUNT_IN, false),
     )
         private set(value) {
@@ -131,6 +134,14 @@ class NotationPlayer(
         remake()
     }
 
+    /** How loud the accompaniment is (0 to 1.5), at once, while playing too; kept for the next time. */
+    fun setChordVolume(level: Float) {
+        val v = level.coerceIn(0f, 1.5f)
+        prefs.edit().putFloat(KEY_CHORD_VOLUME, v).apply()
+        state = state.copy(chordVolume = v)
+        page.run("EP.chordLevel($v)")
+    }
+
     /** A measure of clicks before playing starts, or not; kept for the next time. */
     fun setCountIn(on: Boolean) {
         prefs.edit().putBoolean(KEY_COUNT_IN, on).apply()
@@ -200,6 +211,7 @@ class NotationPlayer(
             // Counted in when playing starts, not when it goes on after a change.
             .put("countIn", state.countIn && atMs == null)
         state.loop?.let { opts.put("loop", org.json.JSONArray().put("m${it.first}").put("m${it.last}")) }
+        page.run("EP.chordLevel(${state.chordVolume})")
         val json = evaluate("EP.startSound($scale, $measure, ${state.metronome}, ${state.melody}, ${atMs ?: "null"}, $opts)")
         val sound = runCatching { JSONObject(json) }.getOrNull()
         if (sound == null) {
@@ -223,6 +235,7 @@ class NotationPlayer(
         const val KEY_METRONOME = "metronome"
         const val KEY_MELODY = "melody"
         const val KEY_CHORDS = "chords"
+        const val KEY_CHORD_VOLUME = "chordVolume"
         const val KEY_COUNT_IN = "countIn"
     }
 

@@ -54,6 +54,19 @@
   var fine = null;
   // The measures marked as played over and over, kept across drawings.
   var loopIds = null;
+  // The stretch the sound being played goes round: {start, end, first} (ms, first measure's id).
+  var loopNow = null;
+
+  /**
+   * The measure that starts at entry [i] of the timemap as playing goes (null: none starts
+   * there): at the end of a stretch played over and over, its first measure.
+   */
+  function playedOn(i) {
+    if (loopNow && loopNow.end !== null && timemap[i].tstamp >= loopNow.end - 1) return loopNow.first;
+    return timemap[i].measureOn || null;
+  }
+  /** Going round to the start of the stretch at the end of the sound (a stretch to the last measure). */
+  function loopsAtEnd(i) { return loopNow && loopNow.end === null && i >= timemap.length; }
   // The score's Fine, D.S. / D.C. and first metronome mark, read from what was drawn.
   var marks = null;
   var host = window.Notation || { onReady: function () {}, onRendered: function () {}, onTap: function () {}, onError: function () {}, onPlayEnd: function () {} };
@@ -458,14 +471,19 @@
     // on at the pace from one to the next (a long note has no entries of its own).
     var e = timemap[mapAt], f = timemap[mapAt + 1], q = e.qstamp || 0;
     if (f && f.tstamp > e.tstamp) q += (ms - e.tstamp) * (f.qstamp - e.qstamp) / (f.tstamp - e.tstamp);
-    var here = lineIndex(curSys), until = q + LOOK_QUARTERS;
-    for (var i = mapAt + 1; i < timemap.length && timemap[i].qstamp <= until; i++) {
-      var m = measureEl(timemap[i].measureOn);
+    var here = lineIndex(curSys), until = q + LOOK_QUARTERS, i;
+    for (i = mapAt + 1; i < timemap.length && timemap[i].qstamp <= until; i++) {
+      var on = playedOn(i);
+      var m = measureEl(on);
       var sys = m && closestG(m, 'system');
-      if (!sys || sys === curSys) continue;
+      if (!sys || sys === curSys) { if (loopNow && on === loopNow.first && timemap[i].tstamp >= (loopNow.end || Infinity) - 1) return null; continue; }
       var at = lineIndex(sys);
       if (at === here + 1) return null;
       return { sys: sys, measure: m, back: at < here };
+    }
+    if (loopsAtEnd(i) && timemap[timemap.length - 1].qstamp <= until) {
+      var m2 = measureEl(loopNow.first), s2 = m2 && closestG(m2, 'system');
+      if (s2 && s2 !== curSys && lineIndex(s2) !== here + 1) return { sys: s2, measure: m2, back: lineIndex(s2) < here };
     }
     return null;
   }
@@ -559,12 +577,12 @@
     if (!timemap || !timemap.length) return null;
     var e = timemap[mapAt], f = timemap[mapAt + 1], q = e.qstamp || 0;
     if (f && f.tstamp > e.tstamp) q += (ms - e.tstamp) * (f.qstamp - e.qstamp) / (f.tstamp - e.tstamp);
-    var prev = mapMeasure, until = q + ARROW_QUARTERS;
-    for (var i = mapAt + 1; i < timemap.length && timemap[i].qstamp <= until; i++) {
-      var on = timemap[i].measureOn;
+    var prev = mapMeasure, until = q + ARROW_QUARTERS, i;
+    for (i = mapAt + 1; i < timemap.length && timemap[i].qstamp <= until; i++) {
+      var on = playedOn(i);
       if (!on) continue;
-      var a = measureIndex(prev), b = measureIndex(on);
-      if (a !== null && b !== null && b !== a && b !== a + 1) {
+      var a = measureIndex(prev), b = measureIndex(on), round = loopNow && on === loopNow.first && b !== null && b !== a + 1;
+      if (a !== null && b !== null && (round || (b !== a && b !== a + 1))) {
         // Where a Fine sends playing instead of where the sound goes on.
         if (fine && fine.spliceAt !== null && Math.abs(timemap[i].tstamp - fine.spliceAt) < 2 && PianoPlayer.position() < fine.spliceAt) {
           on = 'm' + fine.to;
@@ -572,7 +590,12 @@
         var from = measureEl(prev), to = measureEl(on);
         return from && to ? { from: from, to: to, key: prev + '>' + on } : null;
       }
+      if (round) break;
       prev = on;
+    }
+    if (loopsAtEnd(i) && timemap[timemap.length - 1].qstamp <= until) {
+      var f1 = measureEl(prev), t1 = measureEl(loopNow.first);
+      return f1 && t1 ? { from: f1, to: t1, key: prev + '>' + loopNow.first } : null;
     }
     return null;
   }
@@ -753,6 +776,8 @@
         if (window.PianoPlayer) {
           clearTimeout(prepared);
           prepared = setTimeout(function () {
+            // Already playing: making a sound would put another timemap under it.
+            if (PianoPlayer.position() >= 0) return;
             var made = EP.sound(1, null, false, true);
             PianoPlayer.prepare(made && made.midi);
           }, 800);
@@ -884,6 +909,7 @@
       fine = span ? null : finePlan();
       PianoPlayer.setPlan(fine);
       PianoPlayer.setLoop(span);
+      loopNow = span ? { start: span.start, end: span.end, first: opts.loop[0] } : null;
       return { base: s.base, total: s.total, start: s.start, unit: readMarks().unit, quarters: readMarks().quarters };
     },
     /** For checking: how the sound being played ends (see finePlan). */
@@ -901,7 +927,9 @@
     },
     pauseSound: function () { return Math.round(PianoPlayer.pause()); },
     resumeSound: function () { PianoPlayer.resume(); },
-    stopSound: function () { PianoPlayer.stop(); },
+    stopSound: function () { PianoPlayer.stop(); loopNow = null; },
+    /** How loud the chord accompaniment is, against the tune: 0 to 1.5 (1: as made). */
+    chordLevel: function (level) { PianoPlayer.setChordLevel(level); },
     /** Where playing is, in ms into the sound; -1 when nothing plays. */
     soundAt: function () { return Math.round(PianoPlayer.position()); },
 

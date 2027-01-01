@@ -18,6 +18,16 @@
   var timer = null, sounding = [], onEnd = null;
   // How playing ends when a Fine ends it (see setPlan).
   var plan = null;
+  // The chord accompaniment goes through its own volume, turned as it plays.
+  var chordOut = null, chordLevel = 1;
+  function chordBus() {
+    if (!chordOut) {
+      chordOut = ctx.createGain();
+      chordOut.gain.value = chordLevel;
+      chordOut.connect(out);
+    }
+    return chordOut;
+  }
   // Measures played over and over: {start, end} in ms (end null: the end of the sound).
   var loop = null;
   // A measure of clicks before playing starts: {beats, ms}; used by the next start only.
@@ -297,7 +307,7 @@
     g.gain.setValueAtTime(level, when);
     // Let go when the note ends: the string is damped over a short moment.
     g.gain.setTargetAtTime(0, when + dur, damp);
-    src.connect(g); g.connect(out);
+    src.connect(g); g.connect(e.ch === 14 ? chordBus() : out);
     src.start(when);
     src.stop(when + dur + 1.2);
     var item = { src: src, gain: g, stop: when + dur + 1.2 };
@@ -450,6 +460,12 @@
      * going back from there to [resumeFrom]. Null: played to the end. Set after start().
      */
     /** Plays {start, end} (ms) over and over; null: no more. Set after start(). */
+    /** How loud the chord accompaniment is: 0 to 1.5, at once, notes sounding too. */
+    setChordLevel: function (level) {
+      chordLevel = Math.max(0, Math.min(1.5, +level || 0));
+      if (chordOut) chordOut.gain.setTargetAtTime(chordLevel, ctx.currentTime, 0.05);
+    },
+
     setLoop: function (l) {
       loop = l && l.start !== null && l.start !== undefined ? { start: l.start, end: l.end === undefined ? null : l.end } : null;
     },

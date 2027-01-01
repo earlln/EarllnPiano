@@ -114,6 +114,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.material.icons.filled.Piano
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material3.Slider
+import kotlin.math.roundToInt
 
 private val Bar = Color(0xFF202124)
 private val BarText = Color(0xFFEEEEEE)
@@ -433,6 +435,7 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
                 onMetronome = player::setMetronome,
                 onMelody = player::setMelody,
                 onChords = player::setChords,
+                onChordVolume = player::setChordVolume,
                 onCountIn = player::setCountIn,
                 looping = looping,
                 onLooping = { on ->
@@ -701,6 +704,7 @@ private fun PlayBar(
     onMetronome: (Boolean) -> Unit,
     onMelody: (Boolean) -> Unit,
     onChords: (Boolean) -> Unit,
+    onChordVolume: (Float) -> Unit,
     onCountIn: (Boolean) -> Unit,
     looping: Boolean,
     onLooping: (Boolean) -> Unit,
@@ -754,6 +758,20 @@ private fun PlayBar(
             SoundToggle(looping, onLooping, Icons.Filled.Repeat, "구간 반복 끄기", "구간 반복 켜기")
             Spacer(Modifier.weight(1f))
             if (startMeasure != null && !looping) TextButton(onClick = onFromStart) { Text("처음부터") }
+        }
+        if (playback.chords) {
+            // The accompaniment's loudness, against the tune; heard at once.
+            var level by remember(playback.chordVolume) { mutableStateOf(playback.chordVolume) }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
+                Text("반주 음량", style = MaterialTheme.typography.labelMedium)
+                Slider(
+                    value = level,
+                    onValueChange = { level = it; onChordVolume(it) },
+                    valueRange = 0f..1.5f,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                )
+                Text("${(level * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium, modifier = Modifier.widthIn(min = 40.dp))
+            }
         }
         val sounds = listOfNotNull(
             "멜로디".takeIf { playback.melody },
@@ -1087,6 +1105,7 @@ private fun StepButton(label: String, onStep: () -> Unit) {
     }
     TextButton(onClick = { if (!repeated) step(); repeated = false }, interactionSource = source) { Text(label) }
 }
+
 
 
 
