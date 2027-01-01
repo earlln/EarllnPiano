@@ -13,10 +13,12 @@ data class PlaybackState(
     val playing: Boolean = false,
     /** Paused part way: playing on continues from there. */
     val paused: Boolean = false,
-    /** The score's own first tempo, in quarter notes a minute; known once it has played. */
+    /** The score's own first tempo, in [unit]s a minute; known once it is drawn. */
     val baseBpm: Int? = null,
-    /** The tempo chosen to play at; null: the score's own. */
+    /** The tempo chosen to play at, in [unit]s a minute; null: the score's own. */
     val bpm: Int? = null,
+    /** The note the score's metronome mark counts in: ♩, ♩. (6/8 and the like) or ♪. */
+    val unit: String = "♩",
     /** A metronome's click on every beat, with the music. */
     val metronome: Boolean = false,
     /** The notes' own sound; off, only the metronome sounds while the notes are marked. */
@@ -84,7 +86,7 @@ class NotationPlayer(
         state = state.copy(playing = false, paused = false)
     }
 
-    /** Plays at [bpm] quarter notes a minute from now on (null: the score's own tempo). */
+    /** Plays at [bpm] beats (of the score's [PlaybackState.unit]) a minute from now on (null: the score's own tempo). */
     fun setTempo(bpm: Int?) {
         val base = state.baseBpm
         state = state.copy(bpm = bpm)
@@ -141,6 +143,17 @@ class NotationPlayer(
     /** The drawing changed: what was made from the old one no longer fits. */
     fun invalidate() = stop()
 
+    /** Reads the score's own tempo and the note it counts in, to show before playing. */
+    fun loadTempo() {
+        scope.launch {
+            val info = runCatching { JSONObject(evaluate("EP.tempoInfo()")) }.getOrNull() ?: return@launch
+            val quarters = info.optDouble("quarters", 1.0).takeIf { it > 0 } ?: 1.0
+            val own = (info.optDouble("base", 120.0) / quarters).roundToInt()
+            if (own <= 0) return@launch
+            state = state.copy(baseBpm = own, unit = info.optString("unit", "♩").ifBlank { "♩" })
+        }
+    }
+
     fun release() {
         page.run("EP.stopSound()")
         page.onPlayEnd = null
@@ -158,14 +171,16 @@ class NotationPlayer(
             return
         }
         adjust = scale
-        val ownBpm = sound.optDouble("base", 120.0).roundToInt()
+        val quarters = sound.optDouble("quarters", 1.0).takeIf { it > 0 } ?: 1.0
+        val ownBpm = (sound.optDouble("base", 120.0) / quarters).roundToInt()
+        val unit = sound.optString("unit", "♩").ifBlank { "♩" }
         if (base == null && wanted != null && ownBpm > 0) {
             // First play with a tempo chosen before the score's own was known: make it again.
             state = state.copy(baseBpm = ownBpm)
             return startAt(startMeasure, atMs)
         }
         resumeAt = null
-        state = state.copy(playing = true, paused = false, baseBpm = base ?: ownBpm, error = null)
+        state = state.copy(playing = true, paused = false, baseBpm = base ?: ownBpm, unit = unit, error = null)
     }
 
     private companion object {

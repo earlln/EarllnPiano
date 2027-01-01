@@ -227,8 +227,8 @@ class NotationViewModel(application: Application) : AndroidViewModel(application
                 val xml = withContext(Dispatchers.Default) {
                     NotationScore.parse(saved).apply { setTempo(bpm, base) }.toXml()
                 }
-                ScoreLibrary.saveNotation(folder, xml, "음표 악보 템포 ♩=$bpm")
-                _state.update { it.copy(saving = false, message = "템포 ♩=$bpm 을 저장했습니다.") }
+                ScoreLibrary.saveNotation(folder, xml, "음표 악보 템포 $bpm")
+                _state.update { it.copy(saving = false, message = "템포 $bpm 을 저장했습니다.") }
                 onDone(true)
             } catch (e: Exception) {
                 _state.update { it.copy(saving = false, message = "템포 저장 실패: ${e.message}") }

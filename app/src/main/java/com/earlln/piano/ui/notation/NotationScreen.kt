@@ -345,7 +345,7 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
                     modifier = Modifier.fillMaxSize(),
                     page = page,
                     startMeasure = if (state.editing) null else startMeasure,
-                    onRendered = { player.invalidate() },
+                    onRendered = { player.invalidate(); player.loadTempo() },
                 )
             }
             if (state.message != null) {
@@ -495,7 +495,7 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
             title = { Text("바꾼 템포를 저장할까요?") },
             text = {
                 Text(
-                    "악보 템포 ♩=$base → ♩=$bpm\n저장하면 음표 악보 파일의 템포 표시가 바뀌고, 다른 기기에서도 이 템포로 연주됩니다." +
+                    "악보 템포 ${playback.unit}=$base → ${playback.unit}=$bpm\n저장하면 음표 악보 파일의 템포 표시가 바뀌고, 다른 기기에서도 이 템포로 연주됩니다." +
                         if (savingTempo) "\n\n저장하는 중…" else "",
                 )
             },
@@ -624,7 +624,7 @@ private fun PlayBar(
             Spacer(Modifier.weight(1f))
             StepButton("−1") { change(-1) }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(if (bpm != null) "♩=$bpm" else "♩=악보대로", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(if (bpm != null) "${playback.unit}=$bpm" else "${playback.unit}=악보대로", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 if (playback.bpm != null && playback.baseBpm != null) {
                     Text("원래 ${playback.baseBpm}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

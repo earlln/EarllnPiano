@@ -20,6 +20,8 @@
     box-shadow: 0 0 10px rgba(0,0,0,.35); border: 2px solid #1E88E5; padding: 2px 0 4px; }
   #ep-preview.ep-top { top: 0; border-top: 0; }
   #ep-preview.ep-bottom { bottom: 0; border-bottom: 0; }
+  /* Right under the line the jump goes to, where the eye already is. */
+  #ep-preview.ep-under { top: 50%; border-radius: 6px; margin: 0 4px; }
   #ep-preview .ep-label { font: bold 13px sans-serif; color: #1565C0; padding: 2px 10px; }
   g.ep-target > g.staff > path { stroke: #1E88E5 !important; stroke-width: 30px; }
   #ep-preview svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
@@ -46,6 +48,10 @@
   var LOOK_QUARTERS = 2;
   // How far ahead a jump gets its arrow, in quarters, and the arrow being shown.
   var ARROW_QUARTERS = 4, arrowKey = null, arrowGone = null;
+  // A D.S. or D.C. al Fine, as the sound being played ends it (see finePlan).
+  var fine = null;
+  // The score's Fine, D.S. / D.C. and first metronome mark, read from what was drawn.
+  var marks = null;
   var host = window.Notation || { onReady: function () {}, onRendered: function () {}, onTap: function () {}, onError: function () {}, onPlayEnd: function () {} };
   var prepared = null;
   // What was last drawn, to draw it again when the width changes.
@@ -292,6 +298,82 @@
     return null;
   }
 
+  /**
+   * What the MusicXML drawn says about how it ends and how its tempo is written: the
+   * measure with a Fine, the measures sending back with a D.S. or D.C., and the note the
+   * first metronome mark counts in (its length in quarters).
+   */
+  function readMarks() {
+    if (marks) return marks;
+    marks = { fine: null, back: {}, unit: '♩', quarters: 1 };
+    try {
+      var doc = new DOMParser().parseFromString(lastXml || '', 'application/xml');
+      var part = doc.getElementsByTagName('part')[0];
+      var measures = part ? Array.prototype.filter.call(part.childNodes, function (n) { return n.nodeName === 'measure'; }) : [];
+      measures.forEach(function (m, i) {
+        var sounds = m.getElementsByTagName('sound'), words = m.getElementsByTagName('words');
+        var fineHere = false, backHere = false;
+        for (var a = 0; a < sounds.length; a++) {
+          if (sounds[a].getAttribute('fine') !== null) fineHere = true;
+          if (sounds[a].getAttribute('dalsegno') !== null || sounds[a].getAttribute('dacapo') !== null) backHere = true;
+        }
+        for (var b = 0; b < words.length; b++) {
+          var t = (words[b].textContent || '').trim();
+          if (/^fine\.?$/i.test(t)) fineHere = true;
+          if (/^D\.\s*[SC]\./i.test(t)) backHere = true;
+        }
+        if (fineHere && marks.fine === null) marks.fine = i;
+        if (backHere) marks.back[i] = true;
+      });
+      var metro = doc.getElementsByTagName('metronome')[0];
+      var unit = metro && metro.getElementsByTagName('beat-unit')[0];
+      if (unit) {
+        var len = { whole: 4, half: 2, quarter: 1, eighth: 0.5, '16th': 0.25 }[unit.textContent.trim()];
+        var dotted = metro.getElementsByTagName('beat-unit-dot').length > 0;
+        var sym = { half: '𝅗𝅥', quarter: '♩', eighth: '♪', '16th': '𝅘𝅥𝅯' }[unit.textContent.trim()];
+        if (len && sym && (sym === '♩' || sym === '♪')) {
+          marks.quarters = dotted ? len * 1.5 : len;
+          marks.unit = sym + (dotted ? '.' : '');
+        }
+      }
+    } catch (e) { /* plain quarters, no Fine */ }
+    return marks;
+  }
+
+  /**
+   * How the sound just made must end for a D.S. or D.C. al Fine, which the sound itself
+   * plays past: after the jump back, it stops at the end of the Fine's measure. When that
+   * measure is a first ending the sound skips the second time, playing goes back to where
+   * that ending sounded the first time and stops after it. Null: the sound ends as made.
+   */
+  function finePlan() {
+    var mk = readMarks();
+    if (mk.fine === null || !timemap) return null;
+    var seq = [];
+    for (var i = 0; i < timemap.length; i++) {
+      var idx = measureIndex(timemap[i].measureOn);
+      if (idx !== null) seq.push({ idx: idx, t: timemap[i].tstamp });
+    }
+    var k = -1;
+    for (var j = 0; j + 1 < seq.length; j++) {
+      if (mk.back[seq[j].idx] && seq[j + 1].idx < seq[j].idx) { k = j + 1; break; }
+    }
+    if (k < 0) return null;
+    var total = timemap[timemap.length - 1].tstamp;
+    for (var n = k; n < seq.length; n++) {
+      if (seq[n].idx === mk.fine) return { spliceAt: null, end: n + 1 < seq.length ? seq[n + 1].t : total + 1 };
+      if (seq[n].idx > mk.fine) {
+        for (var p = k - 1; p >= 0; p--) {
+          if (seq[p].idx === mk.fine) {
+            return { spliceAt: seq[n].t, resumeFrom: seq[p].t, end: p + 1 < seq.length ? seq[p + 1].t : total + 1, to: seq[p].idx };
+          }
+        }
+        return { spliceAt: null, end: seq[n].t };
+      }
+    }
+    return null;
+  }
+
   function measureIndex(id) {
     var n = id ? parseInt(String(id).replace(/-rend\d+$/, '').replace(/^m/, ''), 10) : NaN;
     return isNaN(n) ? null : n;
@@ -311,6 +393,10 @@
       if (!on) continue;
       var a = measureIndex(prev), b = measureIndex(on);
       if (a !== null && b !== null && b !== a && b !== a + 1) {
+        // Where a Fine sends playing instead of where the sound goes on.
+        if (fine && fine.spliceAt !== null && Math.abs(timemap[i].tstamp - fine.spliceAt) < 2 && PianoPlayer.position() < fine.spliceAt) {
+          on = 'm' + fine.to;
+        }
         var from = measureEl(prev), to = measureEl(on);
         return from && to ? { from: from, to: to, key: prev + '>' + on } : null;
       }
@@ -387,6 +473,7 @@
     jumpTo = jump.sys;
     if (jump.measure) jump.measure.classList.add('ep-target');
     keepLineInView(jump.sys);
+    placePreview();
   }
 
   function showPreview(sys, measure, back) {
@@ -396,12 +483,12 @@
     var ns = 'http://www.w3.org/2000/svg';
     var box = document.createElement('div');
     box.id = 'ep-preview';
-    box.className = 'ep-bottom';
+    box.className = 'ep-under';
     var label = document.createElement('div');
     label.className = 'ep-label';
     var id = measure && measure.getAttribute('data-id'), num = id ? parseInt(id.replace(/^m/, ''), 10) : NaN;
     var where = isNaN(num) ? '' : (num + 1) + '마디로 ';
-    label.textContent = '▶ 지금 치는 줄 · 끝나면 위의 ' + where + (back ? '돌아갑니다 ↩' : '넘어갑니다 ↪');
+    label.textContent = '▶ 지금 치는 줄 · 끝나면 바로 위 파란 줄의 ' + where + (back ? '돌아갑니다 ↩' : '넘어갑니다 ↪');
     box.appendChild(label);
     var svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('viewBox', [bb.x, bb.y, bb.width, bb.height].join(' '));
@@ -414,6 +501,16 @@
     box.appendChild(svg);
     document.body.appendChild(box);
     previewFor = sys;
+    placePreview();
+  }
+
+  /** Keeps the band just under the line the jump goes to, as the page scrolls there. */
+  function placePreview() {
+    var box = document.getElementById('ep-preview');
+    if (!box || !jumpTo) return;
+    var r = jumpTo.getBoundingClientRect(), h = window.innerHeight, bh = box.offsetHeight;
+    var top = Math.max(0, Math.min(h - bh, r.bottom + 4));
+    box.style.top = Math.round(top) + 'px';
   }
 
   function hidePreview() {
@@ -459,6 +556,8 @@
         var keep = window.scrollY;
         drawnWidth = window.innerWidth;
         lastXml = xml;
+        marks = null;
+        fine = null;
         document.getElementById('score').innerHTML = out;
         document.getElementById('status').textContent = '';
         last = opts;
@@ -587,6 +686,7 @@
           keepLineInView(sys);
         }
         lookAhead(ms);
+        placePreview();
         followArrow(ms);
       }
     },
@@ -599,8 +699,24 @@
     startSound: function (adjust, startMeasure, metronome, melody, fromMs) {
       var s = EP.sound(adjust, startMeasure, metronome, melody);
       if (!s) return null;
-      PianoPlayer.start(s.midi, fromMs === null || fromMs === undefined ? s.start : fromMs, melody, function () { host.onPlayEnd(); });
-      return { base: s.base, total: s.total, start: s.start };
+      var at = fromMs === null || fromMs === undefined ? s.start : fromMs;
+      PianoPlayer.start(s.midi, at, melody, function () { host.onPlayEnd(); });
+      fine = finePlan();
+      PianoPlayer.setPlan(fine);
+      return { base: s.base, total: s.total, start: s.start, unit: readMarks().unit, quarters: readMarks().quarters };
+    },
+    /** For checking: how the sound being played ends (see finePlan). */
+    _fine: function () { return fine; },
+
+    /** The score's own tempo (quarters a minute) and the note its mark counts in. */
+    tempoInfo: function () {
+      if (!tk || !last) return null;
+      try {
+        tk.setOptions({ midiTempoAdjustment: 1 });
+        var map = tk.renderToTimemap({ includeMeasures: true });
+        var mk = readMarks();
+        return { base: (map.length && map[0].tempo) || 120, unit: mk.unit, quarters: mk.quarters };
+      } catch (e) { return null; }
     },
     pauseSound: function () { return Math.round(PianoPlayer.pause()); },
     resumeSound: function () { PianoPlayer.resume(); },
