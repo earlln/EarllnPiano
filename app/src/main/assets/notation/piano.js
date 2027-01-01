@@ -18,6 +18,10 @@
   var timer = null, sounding = [], onEnd = null;
   // How playing ends when a Fine ends it (see setPlan).
   var plan = null;
+  // Measures played over and over: {start, end} in ms (end null: the end of the sound).
+  var loop = null;
+  // A measure of clicks before playing starts: {beats, ms}; used by the next start only.
+  var countIn = null;
   var LOOK_MS = 900, TICK_MS = 40;
 
   // ---- reading a MIDI file ----
@@ -271,7 +275,8 @@
       src.start(when);
       return;
     }
-    if (!melodyOn) return;
+    // Channel 15 (14 from 0) is the chord accompaniment, played with the tune off too.
+    if (!melodyOn && e.ch !== 14) return;
     var level, damp;
     var layer = useHq() ? hqLayer(e.vel) : 0, at = useHq() ? hqNote(e.note) : 0;
     var hqBuf = useHq() ? hqBuffers['v' + layer + '/' + at] : null;
@@ -312,6 +317,18 @@
     sounding = [];
   }
 
+  function countClick(high, when) {
+    if (!clickHi || !clickLo) return;
+    var src = ctx.createBufferSource(), g = ctx.createGain();
+    src.buffer = high ? clickHi : clickLo;
+    g.gain.value = 0.9;
+    src.connect(g); g.connect(ctx.destination);
+    src.start(when);
+    var item = { src: src, gain: g, stop: when + 0.3 };
+    sounding.push(item);
+    src.onended = function () { var i = sounding.indexOf(item); if (i >= 0) sounding.splice(i, 1); };
+  }
+
   function position() {
     if (pausedAt !== null) return pausedAt;
     if (!running || !ctx) return -1;
@@ -326,6 +343,11 @@
       var e = events[next++];
       if (e.ms < from - 1) continue;
       sound(e, t0 + (e.ms - from) / 1000);
+    }
+    if (loop && now >= (loop.end === null ? endMs + 200 : loop.end)) {
+      silence();
+      begin(loop.start);
+      return;
     }
     // A D.S. al Fine: at the ending it skips, go back to the Fine's measure; stop after it.
     if (plan) {
@@ -356,6 +378,12 @@
     next = 0;
     while (next < events.length && events[next].ms < at - 1) next++;
     t0 = ctx.currentTime + 0.12;
+    if (countIn && countIn.beats > 0 && countIn.ms > 0) {
+      // Clicks, the first one higher, then the music a measure later.
+      for (var c = 0; c < countIn.beats; c++) countClick(c === 0, t0 + c * countIn.ms / 1000);
+      t0 += countIn.beats * countIn.ms / 1000;
+    }
+    countIn = null;
     running = true;
     pausedAt = null;
     clearInterval(timer);
@@ -384,8 +412,9 @@
       } catch (e) { /* tried again on play */ }
     },
 
-    start: function (midi, fromMs, melody, done) {
+    start: function (midi, fromMs, melody, done, count) {
       api.stop();
+      countIn = count || null;
       setUp();
       if (ctx.state === 'suspended') ctx.resume();
       events = readMidi(bytes(midi));
@@ -420,12 +449,19 @@
      * Where playing ends short of the file's end (a Fine): at [end] ms; with [spliceAt], first
      * going back from there to [resumeFrom]. Null: played to the end. Set after start().
      */
+    /** Plays {start, end} (ms) over and over; null: no more. Set after start(). */
+    setLoop: function (l) {
+      loop = l && l.start !== null && l.start !== undefined ? { start: l.start, end: l.end === undefined ? null : l.end } : null;
+    },
+
     setPlan: function (p) {
       plan = p ? { spliceAt: p.spliceAt === undefined ? null : p.spliceAt, resumeFrom: p.resumeFrom, end: p.end, spliced: !!p.spliced } : null;
     },
 
     stop: function () {
       plan = null;
+      loop = null;
+      countIn = null;
       api._token = null;
       running = false;
       clearInterval(timer);

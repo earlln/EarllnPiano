@@ -111,6 +111,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.delay
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.material.icons.filled.Piano
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Repeat
 
 private val Bar = Color(0xFF202124)
 private val BarText = Color(0xFFEEEEEE)
@@ -151,6 +154,10 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
     val page = remember(scoreId) { NotationPage() }
     var playback by remember(scoreId) { mutableStateOf(PlaybackState()) }
     var startMeasure by remember(scoreId) { mutableStateOf<Int?>(null) }
+    // Playing a stretch over and over: on, then its first and last measures as tapped.
+    var looping by remember(scoreId) { mutableStateOf(false) }
+    var loopFirst by remember(scoreId) { mutableStateOf<Int?>(null) }
+    var loopLast by remember(scoreId) { mutableStateOf<Int?>(null) }
     val player = remember(scoreId) { NotationPlayer(context.applicationContext, page, scope) { playback = it } }
     // Start from what the player starts with (the metronome as it was left last time).
     LaunchedEffect(player) { playback = player.state }
@@ -164,6 +171,11 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
         }
     }
     LaunchedEffect(state.editing) { if (state.editing) player.stop() }
+    // The stretch played over and over, marked in pink (the first measure alone while the last is picked).
+    LaunchedEffect(loopFirst, loopLast, state.xml) {
+        val a = loopFirst
+        page.run(if (a == null) "EP.markLoop(null)" else "EP.markLoop('m$a', 'm${loopLast ?: a}')")
+    }
 
     // MusicXML to take as the notes: read and checked first, saved once the person says so.
     var pendingImport by remember(scoreId) { mutableStateOf<PendingImport?>(null) }
@@ -358,6 +370,21 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
                         } else if (target is NotationTarget.Harmony) {
                             // A chord symbol shows its keyboard, as written on screen now.
                             tappedChord = shownHarmony(vm.score, vm.noteShift, target)
+                        } else if (looping) {
+                            // Picking the stretch to play over and over: its first, then its last measure.
+                            val m = measureOf(vm.score, target)
+                            if (m != null) {
+                                val first = loopFirst
+                                if (first == null || loopLast != null) {
+                                    loopFirst = m
+                                    loopLast = null
+                                    player.setLoop(null)
+                                } else {
+                                    loopFirst = minOf(first, m)
+                                    loopLast = maxOf(first, m)
+                                    player.setLoop(loopFirst!!..loopLast!!)
+                                }
+                            }
                         } else {
                             // Outside editing, a tap picks where playing starts.
                             val m = measureOf(vm.score, target)
@@ -405,6 +432,21 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
                 onTempo = player::setTempo,
                 onMetronome = player::setMetronome,
                 onMelody = player::setMelody,
+                onChords = player::setChords,
+                onCountIn = player::setCountIn,
+                looping = looping,
+                onLooping = { on ->
+                    looping = on
+                    loopFirst = null
+                    loopLast = null
+                    player.setLoop(null)
+                },
+                loopHint = when {
+                    !looping -> null
+                    loopFirst == null -> "반복할 첫 마디를 탭하세요"
+                    loopLast == null -> "${loopFirst!! + 1}마디부터 · 반복할 마지막 마디를 탭하세요"
+                    else -> "${loopFirst!! + 1}~${loopLast!! + 1}마디 반복 (분홍 오선) · 마디를 탭하면 다시 고르기"
+                },
                 onFromStart = { startMeasure = null },
             )
         }
@@ -658,6 +700,11 @@ private fun PlayBar(
     onTempo: (Int?) -> Unit,
     onMetronome: (Boolean) -> Unit,
     onMelody: (Boolean) -> Unit,
+    onChords: (Boolean) -> Unit,
+    onCountIn: (Boolean) -> Unit,
+    looping: Boolean,
+    onLooping: (Boolean) -> Unit,
+    loopHint: String?,
     onFromStart: () -> Unit,
 ) {
     // Steps of one, quickly in a row or held down: shown at once, played a moment after the
@@ -701,23 +748,32 @@ private fun PlayBar(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             SoundToggle(playback.melody, onMelody, Icons.Filled.MusicNote, "멜로디 끄기", "멜로디 켜기")
+            SoundToggle(playback.chords, onChords, Icons.Filled.Piano, "코드 반주 끄기", "코드 반주 켜기")
             SoundToggle(playback.metronome, onMetronome, MetronomeIcon, "메트로놈 끄기", "메트로놈 켜기")
-            Text(
-                playback.error ?: when {
-                    !playback.melody && !playback.metronome -> "소리 없이 음표만 따라감"
-                    !playback.melody -> "메트로놈만 · "
-                    playback.metronome -> "메트로놈과 함께 · "
-                    else -> ""
-                }.let { sound ->
-                    if (!playback.melody && !playback.metronome) sound
-                    else sound + if (startMeasure == null) "처음부터 재생 · 마디를 탭하면 거기서부터" else "${startMeasure + 1}마디부터 재생 (파란 오선)"
-                },
-                Modifier.weight(1f).padding(horizontal = 8.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = if (playback.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (startMeasure != null) TextButton(onClick = onFromStart) { Text("처음부터") }
+            SoundToggle(playback.countIn, onCountIn, Icons.Filled.Timer, "카운트인 끄기", "카운트인 켜기")
+            SoundToggle(looping, onLooping, Icons.Filled.Repeat, "구간 반복 끄기", "구간 반복 켜기")
+            Spacer(Modifier.weight(1f))
+            if (startMeasure != null && !looping) TextButton(onClick = onFromStart) { Text("처음부터") }
         }
+        val sounds = listOfNotNull(
+            "멜로디".takeIf { playback.melody },
+            "코드 반주".takeIf { playback.chords },
+            "메트로놈".takeIf { playback.metronome },
+        )
+        Text(
+            playback.error ?: listOfNotNull(
+                if (sounds.isEmpty()) "소리 없이 음표만 따라감" else sounds.joinToString("+"),
+                "카운트인".takeIf { playback.countIn },
+                loopHint ?: if (startMeasure == null) "처음부터 재생 · 마디를 탭하면 거기서부터" else "${startMeasure + 1}마디부터 재생 (파란 오선)",
+            ).joinToString(" · "),
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = when {
+                playback.error != null -> MaterialTheme.colorScheme.error
+                loopHint != null -> Color(0xFFE91E63)
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
     }
 }
 
@@ -1031,5 +1087,6 @@ private fun StepButton(label: String, onStep: () -> Unit) {
     }
     TextButton(onClick = { if (!repeated) step(); repeated = false }, interactionSource = source) { Text(label) }
 }
+
 
 
