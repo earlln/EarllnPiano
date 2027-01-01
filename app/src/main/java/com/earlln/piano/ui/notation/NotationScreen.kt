@@ -116,6 +116,12 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material3.Slider
 import kotlin.math.roundToInt
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.Switch
+import androidx.compose.material.icons.filled.PictureAsPdf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val Bar = Color(0xFF202124)
 private val BarText = Color(0xFFEEEEEE)
@@ -135,6 +141,22 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var shift by remember(scoreId) { mutableIntStateOf(ScoreLibrary.shiftFor(scoreId)) }
     var zoom by remember { mutableFloatStateOf(1f) }
+    // How the notes are laid out, kept for every score.
+    val lookPrefs = remember { context.getSharedPreferences("notation", android.content.Context.MODE_PRIVATE) }
+    var look by remember {
+        mutableStateOf(
+            NotationLook(
+                lyricScale = lookPrefs.getFloat("lyricScale", 1f),
+                spacing = lookPrefs.getFloat("spacing", 1f),
+                bigChords = lookPrefs.getBoolean("bigChords", false),
+            ),
+        )
+    }
+    fun setLook(next: NotationLook) {
+        look = next
+        lookPrefs.edit().putFloat("lyricScale", next.lyricScale).putFloat("spacing", next.spacing).putBoolean("bigChords", next.bigChords).apply()
+    }
+    var showLook by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var askLeave by remember { mutableStateOf(false) }
     // Leaving with a tempo of one's own: keep it in the score?
@@ -154,6 +176,32 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
 
     // Playing the score: from the measure tapped (or the beginning), at a tempo of one's own.
     val page = remember(scoreId) { NotationPage() }
+    // The score as shown laid out on A4, page by page, then shared as a PDF.
+    var makingPdf by remember { mutableStateOf(false) }
+    val pdfPages = remember { mutableMapOf<Int, String>() }
+    DisposableEffect(page) {
+        page.onPdfPage = { i, _, png -> pdfPages[i] = png }
+        page.onPdfDone = { count, error ->
+            val title = vm.score?.title()?.ifBlank { null } ?: scoreId
+            if (error != null || count == 0) {
+                makingPdf = false
+                importError = "PDF를 만들지 못했습니다: ${error ?: "페이지가 없습니다."}"
+            } else {
+                val pngs = (0 until count).mapNotNull { pdfPages[it] }
+                pdfPages.clear()
+                scope.launch {
+                    val result = runCatching { withContext(Dispatchers.IO) { writePdf(context, title, pngs) } }
+                    makingPdf = false
+                    result.onSuccess { sharePdf(context, it) }
+                        .onFailure { importError = "PDF를 만들지 못했습니다: ${it.message}" }
+                }
+            }
+        }
+        onDispose {
+            page.onPdfPage = null
+            page.onPdfDone = null
+        }
+    }
     var playback by remember(scoreId) { mutableStateOf(PlaybackState()) }
     var startMeasure by remember(scoreId) { mutableStateOf<Int?>(null) }
     // Playing a stretch over and over: on, then its first and last measures as tapped.
@@ -304,6 +352,27 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
                                 enabled = zoom > 0.6f,
                                 onClick = { zoom = (zoom - 0.15f).coerceAtLeast(0.6f) },
                             )
+                            DropdownMenuItem(
+                                text = { Text("보기 설정 (가사 크기·줄 간격·코드)") },
+                                leadingIcon = { Icon(Icons.Filled.TextFields, null) },
+                                onClick = { menuOpen = false; showLook = true },
+                            )
+                            if (state.verses.size > 1) {
+                                HorizontalDivider()
+                                Text("가사", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+                                DropdownMenuItem(
+                                    text = { Text("전체 절") },
+                                    leadingIcon = { if (state.shownVerse == null) Icon(Icons.Filled.Check, null) },
+                                    onClick = { menuOpen = false; vm.showVerse(null) },
+                                )
+                                state.verses.forEach { v ->
+                                    DropdownMenuItem(
+                                        text = { Text("${v}절만") },
+                                        leadingIcon = { if (state.shownVerse == v) Icon(Icons.Filled.Check, null) },
+                                        onClick = { menuOpen = false; vm.showVerse(v) },
+                                    )
+                                }
+                            }
                             HorizontalDivider()
                         }
                         DropdownMenuItem(text = { Text("MusicXML 파일로 바꾸기") }, onClick = {
@@ -323,6 +392,18 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
                                 val shown = if (state.editing || noteShift == 0) s else s.transposed(noteShift)
                                 share(context, score.title, shown.toXml())
                             })
+                            DropdownMenuItem(
+                                text = { Text(if (makingPdf) "PDF 만드는 중…" else "PDF로 공유 (지금 보이는 키·가사)") },
+                                leadingIcon = { Icon(Icons.Filled.PictureAsPdf, null) },
+                                enabled = !makingPdf && !state.editing,
+                                onClick = {
+                                    menuOpen = false
+                                    player.stop()
+                                    makingPdf = true
+                                    pdfPages.clear()
+                                    page.run("EP.makePdf()")
+                                },
+                            )
                             DropdownMenuItem(text = { Text("음표 악보 삭제") }, onClick = { menuOpen = false; askDelete = true })
                         }
                         if (PianoPack.state is PianoPack.State.Installed) {
@@ -403,6 +484,7 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
                     modifier = Modifier.fillMaxSize(),
                     page = page,
                     startMeasure = if (state.editing) null else startMeasure,
+                    look = look,
                     onRendered = { player.invalidate(); player.loadTempo() },
                 )
             }
@@ -422,7 +504,7 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
 
         if (state.editing && vm.score != null) {
             HorizontalDivider()
-            EditPanel(vm, state)
+            EditPanel(vm, state, onSound = { midi -> page.run("window.PianoPlayer && PianoPlayer.tap($midi)") })
         } else if (vm.score != null && score.notation != null && state.error == null && !state.loading) {
             HorizontalDivider()
             PlayBar(
@@ -615,6 +697,26 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
             title = { Text("가져오지 못했습니다") },
             text = { Text(message) },
             confirmButton = { TextButton(onClick = { importError = null }) { Text("확인") } },
+        )
+    }
+    if (showLook) {
+        AlertDialog(
+            onDismissRequest = { showLook = false },
+            title = { Text("보기 설정") },
+            text = {
+                Column {
+                    Text("가사 글자 크기 ${(look.lyricScale * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
+                    Slider(value = look.lyricScale, onValueChange = { look = look.copy(lyricScale = it) }, onValueChangeFinished = { setLook(look) }, valueRange = 0.7f..1.6f, steps = 8)
+                    Text("줄 간격 ${(look.spacing * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
+                    Slider(value = look.spacing, onValueChange = { look = look.copy(spacing = it) }, onValueChangeFinished = { setLook(look) }, valueRange = 0.6f..2f, steps = 13)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("코드 크고 굵게", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                        Switch(checked = look.bigChords, onCheckedChange = { setLook(look.copy(bigChords = it)) })
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showLook = false }) { Text("닫기") } },
+            dismissButton = { TextButton(onClick = { setLook(NotationLook()) }) { Text("기본값") } },
         )
     }
     pendingImport?.let { pending ->
@@ -813,6 +915,40 @@ private fun NoNotation(saving: Boolean, onImport: () -> Unit, onPaste: () -> Uni
     }
 }
 
+/** Writes A4 pages (PNGs, base64) into a PDF in the app's cache; returns the file. */
+private fun writePdf(context: android.content.Context, title: String, pngs: List<String>): File {
+    val doc = android.graphics.pdf.PdfDocument()
+    try {
+        pngs.forEachIndexed { i, b64 ->
+            val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+            val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: error("page ${i + 1}")
+            val info = android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, i + 1).create()
+            val pdfPage = doc.startPage(info)
+            val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+            pdfPage.canvas.drawBitmap(bitmap, null, android.graphics.Rect(0, 0, 595, 842), paint)
+            doc.finishPage(pdfPage)
+            bitmap.recycle()
+        }
+        val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+        val safe = title.replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().ifBlank { "score" }
+        val file = File(dir, "$safe.pdf")
+        file.outputStream().use { doc.writeTo(it) }
+        return file
+    } finally {
+        doc.close()
+    }
+}
+
+private fun sharePdf(context: android.content.Context, file: File) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "application/pdf"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(send, "PDF 공유"))
+}
+
 private fun share(context: android.content.Context, title: String, xml: String) {
     val dir = File(context.cacheDir, "shared").apply { mkdirs() }
     val safe = title.replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().ifBlank { "score" }
@@ -829,13 +965,13 @@ private fun share(context: android.content.Context, title: String, xml: String) 
 // --- The editing panel -------------------------------------------------------------------
 
 @Composable
-private fun EditPanel(vm: NotationViewModel, state: NotationState) {
+private fun EditPanel(vm: NotationViewModel, state: NotationState, onSound: (Int) -> Unit) {
     val s = vm.score ?: return
     Column(
         Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
-            .heightIn(max = 340.dp)
+            .heightIn(max = 420.dp)
             .verticalScroll(rememberScrollState())
             .navigationBarsPadding()
             .imePadding()
@@ -851,11 +987,11 @@ private fun EditPanel(vm: NotationViewModel, state: NotationState) {
         }
         when (val sel = state.selection) {
             null -> Text(
-                "고칠 음표·가사·코드·조표를 탭하세요. 마디의 빈 곳을 탭하면 코드를 넣거나 조를 바꿀 수 있습니다.",
+                "고칠 음표·가사·코드·조표를 탭하세요. 마디의 빈 곳을 탭하면 코드를 넣거나, 조를 바꾸거나, 마디를 추가·삭제할 수 있습니다.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            is NotationTarget.Note -> NotePanel(vm, state, s, sel.id)
+            is NotationTarget.Note -> NotePanel(vm, state, s, sel.id, onSound)
             is NotationTarget.Harmony -> HarmonyPanel(vm, state, s, sel)
             is NotationTarget.Words -> WordsPanel(vm, state, s, sel)
             is NotationTarget.KeySignature -> KeyPanel(vm, s, sel.measure)
@@ -866,7 +1002,7 @@ private fun EditPanel(vm: NotationViewModel, state: NotationState) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NotePanel(vm: NotationViewModel, state: NotationState, s: NotationScore, id: String) {
+private fun NotePanel(vm: NotationViewModel, state: NotationState, s: NotationScore, id: String, onSound: (Int) -> Unit) {
     val note = remember(state.revision, id) { s.note(id) } ?: return
     val sequence = remember(state.revision) { s.notes() }
     val index = sequence.indexOfFirst { it.id == id }
@@ -883,6 +1019,24 @@ private fun NotePanel(vm: NotationViewModel, state: NotationState, s: NotationSc
         IconButton(onClick = { selectNote(index + 1) }, enabled = index < sequence.lastIndex) { Icon(Icons.Filled.ChevronRight, "다음 음표") }
     }
 
+    // A keyboard to tap the pitch in: the note takes it, or a new note after it does.
+    val midi = note.letter?.let { (note.octave + 1) * 12 + listOf(0, 2, 4, 5, 7, 9, 11)[it] + note.alter }
+    var lowC by rememberSaveable { mutableStateOf(60) }
+    LaunchedEffect(id) { midi?.let { m -> if (m < lowC || m >= lowC + 24) lowC = ((m / 12) * 12).coerceIn(24, 84) } }
+    var addAfter by rememberSaveable { mutableStateOf(false) }
+    NoteKeyboard(lowC, midi, onOctave = { lowC = (lowC + it).coerceIn(24, 84) }) { key ->
+        onSound(key)
+        if (addAfter) {
+            vm.editAndSelect { insertAfter(id)?.let { new -> setPitchMidi(new, key); NotationTarget.Note(new) } }
+        } else {
+            vm.edit { setPitchMidi(id, key) }
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        FilterChip(selected = !addAfter, onClick = { addAfter = false }, label = { Text("누르면 이 음표를 바꿈") })
+        Spacer(Modifier.padding(3.dp))
+        FilterChip(selected = addAfter, onClick = { addAfter = true }, label = { Text("누르면 뒤에 추가") })
+    }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (!note.isRest) {
             OutlinedButton(onClick = { vm.edit { moveStep(id, 1) } }) { Icon(Icons.Filled.KeyboardArrowUp, null); Text("한 칸") }
@@ -1055,7 +1209,26 @@ private fun KeyPanel(vm: NotationViewModel, s: NotationScore, measure: Int) {
 @Composable
 private fun MeasurePanel(vm: NotationViewModel, s: NotationScore, measure: Int) {
     var showKeys by remember(measure) { mutableStateOf(false) }
+    var askDelete by remember(measure) { mutableStateOf(false) }
     Text("${measure + 1}마디", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilledTonalButton(onClick = { vm.editAndSelect { NotationTarget.Measure(insertMeasure(measure)) } }) { Text("뒤에 빈 마디 추가") }
+        FilledTonalButton(onClick = { askDelete = true }, enabled = s.measureCount > 1) { Text("이 마디 삭제") }
+    }
+    if (askDelete) {
+        AlertDialog(
+            onDismissRequest = { askDelete = false },
+            title = { Text("${measure + 1}마디를 지울까요?") },
+            text = { Text("이 마디의 음표·가사·코드가 모두 지워집니다. 잘못 지웠으면 ↶ 되돌리기로 살릴 수 있습니다.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    askDelete = false
+                    vm.editAndSelect { NotationTarget.Measure(deleteMeasure(measure)) }
+                }) { Text("삭제", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { askDelete = false }) { Text("취소") } },
+        )
+    }
     AddChord(vm, measure, null)
     if (measure > 0) {
         TextButton(onClick = { showKeys = !showKeys }) { Text(if (showKeys) "조 바꾸기 닫기" else "이 마디부터 조 바꾸기…") }
@@ -1105,6 +1278,8 @@ private fun StepButton(label: String, onStep: () -> Unit) {
     }
     TextButton(onClick = { if (!repeated) step(); repeated = false }, interactionSource = source) { Text(label) }
 }
+
+
 
 
 

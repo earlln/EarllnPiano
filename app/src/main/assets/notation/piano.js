@@ -18,6 +18,30 @@
   var timer = null, sounding = [], onEnd = null;
   // How playing ends when a Fine ends it (see setPlan).
   var plan = null;
+  /**
+   * How playing is stretched against the sound's own time, for rit. and fermatas: from
+   * pts[i] on (ms of the sound), each ms lasts s[i] ms; cum[i] is how long pts[i] is in.
+   * Null: as made. Everything else (where playing is, loops, the Fine) stays in the sound's time.
+   */
+  var warp = null;
+  function seg(list, v) {
+    var lo = 0, hi = list.length - 1;
+    if (v < list[0]) return -1;
+    while (lo < hi) { var mid = (lo + hi + 1) >> 1; if (list[mid] <= v) lo = mid; else hi = mid - 1; }
+    return lo;
+  }
+  function stretched(t) {
+    if (!warp) return t;
+    var i = seg(warp.pts, t);
+    if (i < 0) return t;
+    return warp.cum[i] + (t - warp.pts[i]) * warp.s[i];
+  }
+  function unstretched(r) {
+    if (!warp) return r;
+    var i = seg(warp.cum, r);
+    if (i < 0) return r;
+    return warp.pts[i] + (r - warp.cum[i]) / warp.s[i];
+  }
   // The chord accompaniment goes through its own volume, turned as it plays.
   var chordOut = null, chordLevel = 1;
   function chordBus() {
@@ -275,9 +299,9 @@
 
   function useHq() { return hq && !hqFailed; }
 
-  function sound(e, when) {
+  function sound(e, when, lasts) {
     var src = ctx.createBufferSource(), g = ctx.createGain();
-    var dur = Math.max(0.05, (e.end - e.ms) / 1000);
+    var dur = Math.max(0.05, (lasts === undefined ? e.end - e.ms : lasts) / 1000);
     if (e.ch === 15) {
       src.buffer = e.vel >= 120 ? clickHi : clickLo;
       g.gain.value = 0.9;
@@ -342,7 +366,7 @@
   function position() {
     if (pausedAt !== null) return pausedAt;
     if (!running || !ctx) return -1;
-    return Math.max(from, from + (ctx.currentTime - t0) * 1000);
+    return Math.max(from, unstretched(stretched(from) + (ctx.currentTime - t0) * 1000));
   }
 
   /** Schedules what sounds in the next moment, and ends when everything has sounded. */
@@ -352,7 +376,7 @@
     while (next < events.length && events[next].ms < now + LOOK_MS) {
       var e = events[next++];
       if (e.ms < from - 1) continue;
-      sound(e, t0 + (e.ms - from) / 1000);
+      sound(e, t0 + (stretched(e.ms) - stretched(from)) / 1000, stretched(e.end) - stretched(e.ms));
     }
     if (loop && now >= (loop.end === null ? endMs + 200 : loop.end)) {
       silence();
@@ -436,6 +460,21 @@
       return whenLoaded();
     },
 
+    /** Sounds one key, as a keyboard being pressed does (MIDI [note]). */
+    tap: function (note) {
+      try {
+        setUp();
+        if (ctx.state === 'suspended') ctx.resume();
+        var e = { note: note, vel: 92, ms: 0, end: 700, ch: 0 };
+        load().then(function () {
+          var was = melodyOn;
+          melodyOn = true;
+          sound(e, ctx.currentTime + 0.02);
+          melodyOn = was;
+        });
+      } catch (x) { /* silent */ }
+    },
+
     position: position,
 
     pause: function () {
@@ -466,6 +505,19 @@
       if (chordOut) chordOut.gain.setTargetAtTime(chordLevel, ctx.currentTime, 0.05);
     },
 
+    /** Stretches playing as [w] says ({pts, s}: from pts[i] ms on, s[i] ms a ms); null: as made. Set after start(). */
+    setWarp: function (w) {
+      if (!w || !w.pts || !w.pts.length) { warp = null; return; }
+      var cum = [0], pts = [0], s = [1];
+      for (var i = 0; i < w.pts.length; i++) {
+        if (w.pts[i] <= pts[pts.length - 1]) { s[s.length - 1] = w.s[i]; continue; }
+        cum.push(cum[cum.length - 1] + (w.pts[i] - pts[pts.length - 1]) * s[s.length - 1]);
+        pts.push(w.pts[i]);
+        s.push(w.s[i]);
+      }
+      warp = { pts: pts, cum: cum, s: s };
+    },
+
     setLoop: function (l) {
       loop = l && l.start !== null && l.start !== undefined ? { start: l.start, end: l.end === undefined ? null : l.end } : null;
     },
@@ -476,6 +528,7 @@
 
     stop: function () {
       plan = null;
+      warp = null;
       loop = null;
       countIn = null;
       api._token = null;

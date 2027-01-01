@@ -28,6 +28,8 @@ data class NotationState(
     val selection: NotationTarget? = null,
     val verse: Int = 1,
     val verses: List<Int> = listOf(1),
+    /** The one verse whose words are shown outside editing; null: all of them. */
+    val shownVerse: Int? = null,
     val problems: List<Int> = emptyList(),
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
@@ -197,6 +199,12 @@ class NotationViewModel(application: Application) : AndroidViewModel(application
 
     fun setVerse(verse: Int) = _state.update { it.copy(verse = verse.coerceAtLeast(1)) }
 
+    /** Shows only [verse]'s words (null: all verses), outside editing. */
+    fun showVerse(verse: Int?) {
+        _state.update { it.copy(shownVerse = verse) }
+        refresh(keepSelection = true)
+    }
+
     fun clearMessage() = _state.update { it.copy(message = null) }
 
     /** Applies a change to the score as written; a failure is shown and changes nothing. */
@@ -291,7 +299,7 @@ class NotationViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 loading = false,
                 error = null,
-                xml = shown.displayXml(),
+                xml = shown.displayXml(if (editing) null else it.shownVerse?.takeIf { v -> v in verses }),
                 selection = selection,
                 verses = verses,
                 verse = it.verse.coerceAtMost(maxOf(verses.max(), it.verse)),

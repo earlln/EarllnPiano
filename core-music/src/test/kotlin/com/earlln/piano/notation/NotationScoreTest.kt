@@ -357,4 +357,55 @@ class NotationScoreTest {
         val e2 = runCatching { MusicXml.extract("그냥 글입니다") }.exceptionOrNull()
         assertTrue(e2 is NotMusicXmlException)
     }
+
+    @Test
+    fun `measures are added and removed`() {
+        val xml = """<?xml version="1.0" encoding="UTF-8"?>
+            <score-partwise version="4.0">
+              <part-list><score-part id="P1"><part-name>V</part-name></score-part></part-list>
+              <part id="P1">
+                <measure number="1">
+                  <attributes><divisions>2</divisions><key><fifths>2</fifths></key><time><beats>3</beats><beat-type>4</beat-type></time></attributes>
+                  <note><pitch><step>D</step><octave>4</octave></pitch><duration>6</duration><type>half</type><dot/></note>
+                </measure>
+                <measure number="2">
+                  <note><pitch><step>E</step><octave>4</octave></pitch><duration>6</duration><type>half</type><dot/></note>
+                </measure>
+              </part>
+            </score-partwise>"""
+        val score = NotationScore.parse(xml)
+        score.ensureIds()
+        assertEquals(1, score.insertMeasure(0))
+        assertEquals(3, score.measureCount)
+        assertTrue(score.measureLengthProblems().isEmpty())
+        assertTrue(score.toXml().contains("<duration>6</duration><voice>1</voice>") || score.toXml().contains("measure=\"yes\""))
+        // The first measure goes; its key and time stay with the next one.
+        score.deleteMeasure(0)
+        assertEquals(2, score.measureCount)
+        assertEquals(2, score.fifthsAt(0))
+        assertTrue(score.measureLengthProblems().isEmpty())
+        assertTrue(score.toXml().contains("number=\"1\""))
+    }
+
+    @Test
+    fun `a keyboard key sets the pitch, spelled for the key`() {
+        val xml = """<?xml version="1.0" encoding="UTF-8"?>
+            <score-partwise version="4.0">
+              <part-list><score-part id="P1"><part-name>V</part-name></score-part></part-list>
+              <part id="P1"><measure number="1">
+                <attributes><divisions>1</divisions><key><fifths>-1</fifths></key><time><beats>2</beats><beat-type>4</beat-type></time></attributes>
+                <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type></note>
+                <note><rest/><duration>1</duration><type>quarter</type></note>
+              </measure></part>
+            </score-partwise>"""
+        val score = NotationScore.parse(xml)
+        score.ensureIds()
+        val (a, b) = score.notes().map { it.id }
+        score.setPitchMidi(a, 70) // B flat 4 in F major
+        val n = score.note(a)!!
+        assertEquals(6, n.letter); assertEquals(-1, n.alter); assertEquals(4, n.octave)
+        score.setPitchMidi(b, 60) // the rest becomes C4
+        val r = score.note(b)!!
+        assertFalse(r.isRest); assertEquals(0, r.letter); assertEquals(4, r.octave)
+    }
 }
