@@ -30,6 +30,28 @@ object MusicXml {
         return String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
     }
 
+    /**
+     * The MusicXML score in [text], which may be a file's text or a chat answer copied whole:
+     * Markdown code fences and words before and after the score are left out. Throws
+     * [NotMusicXmlException] when there is no score, or it does not reach its end (an answer
+     * cut short).
+     */
+    fun extract(text: String): String {
+        val t = text.removePrefix("\uFEFF").lines()
+            .filterNot { it.trimStart().startsWith("```") }
+            .joinToString("\n")
+        val root = Regex("<score-(partwise|timewise)\\b").find(t)
+            ?: throw NotMusicXmlException("MusicXML 악보 데이터를 찾지 못했습니다. <score-partwise>로 시작하는 데이터를 넣어 주세요.")
+        val close = "</score-${root.groupValues[1]}>"
+        val end = t.lastIndexOf(close)
+        if (end < root.range.first) {
+            throw NotMusicXmlException(
+                "악보 데이터가 끝까지 오지 않았습니다 ($close 없음). 답이 중간에 끊겼다면 \"이어서\"라고 해서 나머지를 받은 뒤, 전부 이어 붙여 넣어 주세요.",
+            )
+        }
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + t.substring(root.range.first, end + close.length)
+    }
+
     fun parse(text: String): Document {
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = false
@@ -147,3 +169,6 @@ internal fun Element.insertInOrder(el: Element, order: List<String>) {
     }
     if (rank < 0 || after == null) appendChild(el) else insertBefore(el, after)
 }
+
+/** Text that holds no whole MusicXML score; the message says why, for the person. */
+class NotMusicXmlException(message: String) : IllegalArgumentException(message)

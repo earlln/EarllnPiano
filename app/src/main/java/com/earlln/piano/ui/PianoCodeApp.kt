@@ -49,7 +49,9 @@ import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import com.earlln.piano.ui.notation.ImportTargetDialog
 import com.earlln.piano.ui.notation.NotationScreen
+import com.earlln.piano.ui.notation.SharedImport
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
@@ -110,6 +112,17 @@ fun PianoCodeApp() {
     var settingsOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var crash by remember { mutableStateOf(CrashLog.last(context)) }
+
+    // MusicXML handed over by another app: which song is it the notes of?
+    if (SharedImport.incoming != null) {
+        ImportTargetDialog(
+            onChosen = { id ->
+                SharedImport.assign(id)
+                navController.navigate(Routes.notation(id)) { launchSingleTop = true }
+            },
+            onDismiss = { SharedImport.cancel() },
+        )
+    }
 
     // The app stopped last time: show what happened, so it can be copied and sent on.
     crash?.let { report ->
