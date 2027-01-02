@@ -122,6 +122,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material.icons.filled.PictureAsPdf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalContentColor
 
 private val Bar = Color(0xFF202124)
 private val BarText = Color(0xFFEEEEEE)
@@ -167,6 +171,12 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
     var importError by remember { mutableStateOf<String?>(null) }
     // A chord symbol tapped outside editing: shown on a keyboard, in the key on screen.
     var tappedChord by remember { mutableStateOf<String?>(null) }
+    // Sing-along: the lyrics large (or the score larger), the accompaniment without the tune.
+    var karaoke by remember { mutableStateOf(false) }
+    var karaokeScore by remember { mutableStateOf(lookPrefs.getBoolean("karaokeScore", false)) }
+    // What the sounds and verses were before it, put back after.
+    var beforeKaraoke by remember { mutableStateOf<List<Boolean>?>(null) }
+    var verseBeforeKaraoke by remember { mutableStateOf<Int?>(null) }
     // The high-quality piano, downloaded on request.
     var askPack by remember { mutableStateOf(false) }
     var showPack by remember { mutableStateOf(false) }
@@ -302,15 +312,48 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
         }
     }
 
+    fun syncKaraoke() {
+        page.run("EP.karaoke(${karaoke && !karaokeScore}, ${org.json.JSONObject.quote(score.title)})")
+    }
+    fun enterKaraoke() {
+        beforeKaraoke = listOf(playback.melody, playback.chords, playback.countIn)
+        verseBeforeKaraoke = state.shownVerse
+        if (state.shownVerse != null) vm.showVerse(null)
+        if (playback.melody) player.setMelody(false)
+        if (!playback.chords) player.setChords(true)
+        if (!playback.countIn) player.setCountIn(true)
+        looping = false
+        player.setLoop(null)
+        karaoke = true
+    }
+    fun exitKaraoke() {
+        karaoke = false
+        beforeKaraoke?.let { (melody, chords, countIn) ->
+            if (playback.melody != melody) player.setMelody(melody)
+            if (playback.chords != chords) player.setChords(chords)
+            if (playback.countIn != countIn) player.setCountIn(countIn)
+        }
+        beforeKaraoke = null
+        verseBeforeKaraoke?.let { vm.showVerse(it) }
+        verseBeforeKaraoke = null
+    }
+    LaunchedEffect(karaoke, karaokeScore) { syncKaraoke() }
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(karaoke) {
+        view.keepScreenOn = karaoke
+        onDispose { view.keepScreenOn = false }
+    }
+
     fun leave() {
+        if (karaoke) { exitKaraoke(); return }
         if (state.editing && state.dirty) askLeave = true
         else if (state.editing) vm.setEditing(false)
         else { keepTempo(); onBack() }
     }
     BackHandler { leave() }
 
-    Column(Modifier.fillMaxSize().background(Color.White)) {
-        Surface(color = Bar, contentColor = BarText) {
+    Column(Modifier.fillMaxSize().background(if (karaoke) KaraokeBack else Color.White).then(if (karaoke) Modifier.statusBarsPadding() else Modifier)) {
+        if (!karaoke) Surface(color = Bar, contentColor = BarText) {
             Row(
                 Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -355,6 +398,13 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
                             leadingIcon = { Icon(Icons.Filled.Image, null) },
                             onClick = { menuOpen = false; player.stop(); onOpenOriginal() },
                         )
+                        if (!state.editing && vm.score != null && score.notation != null) {
+                            DropdownMenuItem(
+                                text = { Text("노래방 (가사 크게 · 반주만)") },
+                                leadingIcon = { Icon(Icons.Filled.Mic, null) },
+                                onClick = { menuOpen = false; enterKaraoke() },
+                            )
+                        }
                         if (!state.editing) {
                             DropdownMenuItem(
                                 text = { Text("곡 정보 수정") },
@@ -468,7 +518,8 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
                 state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 else -> NotationWebView(
                     xml = state.xml,
-                    zoom = zoom,
+                    // The sing-along's score: larger, fewer measures to a line.
+                    zoom = if (karaoke && karaokeScore) maxOf(zoom, 1.6f) else zoom,
                     selection = if (state.editing) state.selection else null,
                     problems = state.problems,
                     onTap = { target ->
@@ -509,7 +560,7 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
                     page = page,
                     startMeasure = if (state.editing) null else startMeasure,
                     look = look,
-                    onRendered = { player.invalidate(); player.loadTempo() },
+                    onRendered = { player.invalidate(); player.loadTempo(); if (karaoke) syncKaraoke() },
                 )
             }
             if (state.message != null) {
@@ -529,6 +580,21 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
         if (state.editing && vm.score != null) {
             HorizontalDivider()
             EditPanel(vm, state, onSound = { midi -> page.run("window.PianoPlayer && PianoPlayer.tap($midi)") })
+        } else if (karaoke && vm.score != null) {
+            KaraokeBar(
+                playback = playback,
+                showScore = karaokeScore,
+                onShowScore = { on -> karaokeScore = on; lookPrefs.edit().putBoolean("karaokeScore", on).apply() },
+                shift = Math.floorMod(shift + 6, 12) - 6,
+                onShift = { by -> shift = Math.floorMod(shift + by, 12); ScoreLibrary.setShift(scoreId, shift) },
+                onKeyReset = { shift = 0; ScoreLibrary.setShift(scoreId, 0) },
+                onPlay = { player.play(startMeasure) },
+                onPause = player::pause,
+                onStop = player::stop,
+                onTempo = player::setTempo,
+                onMelody = player::setMelody,
+                onClose = ::exitKaraoke,
+            )
         } else if (vm.score != null && score.notation != null && state.error == null && !state.loading) {
             HorizontalDivider()
             PlayBar(
@@ -1261,8 +1327,91 @@ private fun KeyChips(current: Int, onPick: (Int) -> Unit) {
 }
 
 /** A button that steps once when tapped, and again and again while held down. */
+private val KaraokeBack = Color(0xFF101418)
+
+/**
+ * The sing-along's controls, on dark: play, the tempo, the key (to suit the voice), the tune
+ * as a guide or not, and lyrics or the score larger.
+ */
 @Composable
-private fun StepButton(label: String, onStep: () -> Unit) {
+private fun KaraokeBar(
+    playback: PlaybackState,
+    showScore: Boolean,
+    onShowScore: (Boolean) -> Unit,
+    shift: Int,
+    onShift: (Int) -> Unit,
+    onKeyReset: () -> Unit,
+    onPlay: () -> Unit,
+    onPause: () -> Unit,
+    onStop: () -> Unit,
+    onTempo: (Int?) -> Unit,
+    onMelody: (Boolean) -> Unit,
+    onClose: () -> Unit,
+) {
+    var pending by remember { mutableStateOf<Int?>(null) }
+    val bpm = pending ?: playback.bpm ?: playback.baseBpm
+    LaunchedEffect(pending) {
+        val next = pending ?: return@LaunchedEffect
+        delay(400)
+        onTempo(if (next == playback.baseBpm) null else next)
+        pending = null
+    }
+    val fg = Color(0xFFE0E6EB)
+    val dim = Color(0xFF8A96A3)
+    val accent = Color(0xFF4FC3F7)
+    CompositionLocalProvider(LocalContentColor provides fg) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(Color(0xFF1B2128))
+                .navigationBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "노래방 닫기") }
+                if (playback.playing) {
+                    IconButton(onClick = onPause) { Icon(Icons.Filled.Pause, "일시정지") }
+                } else {
+                    IconButton(onClick = onPlay) { Icon(Icons.Filled.PlayArrow, if (playback.paused) "이어서 재생" else "재생") }
+                }
+                IconButton(onClick = onStop, enabled = playback.playing || playback.paused) { Icon(Icons.Filled.Stop, "정지") }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { onShowScore(false) }) { Text("가사", color = if (!showScore) accent else dim, fontWeight = FontWeight.Bold) }
+                TextButton(onClick = { onShowScore(true) }) { Text("악보", color = if (showScore) accent else dim, fontWeight = FontWeight.Bold) }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("빠르기", color = dim, style = MaterialTheme.typography.labelMedium)
+                StepButton("−", color = fg) { pending = ((bpm ?: 120) - 1).coerceIn(20, 300) }
+                Text(bpm?.toString() ?: "-", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                StepButton("+", color = fg) { pending = ((bpm ?: 120) + 1).coerceIn(20, 300) }
+                Spacer(Modifier.weight(1f))
+                Text("키", color = dim, style = MaterialTheme.typography.labelMedium)
+                TextButton(onClick = { onShift(-1) }) { Text("♭", color = fg, fontWeight = FontWeight.Bold) }
+                TextButton(onClick = onKeyReset, enabled = shift != 0, contentPadding = PaddingValues(horizontal = 2.dp)) {
+                    Text(if (shift > 0) "+$shift" else "$shift", color = if (shift != 0) accent else fg, fontWeight = FontWeight.Bold)
+                }
+                TextButton(onClick = { onShift(1) }) { Text("♯", color = fg, fontWeight = FontWeight.Bold) }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FilterChip(
+                    selected = playback.melody,
+                    onClick = { onMelody(!playback.melody) },
+                    label = { Text(if (playback.melody) "멜로디 가이드 켜짐" else "멜로디 가이드") },
+                    leadingIcon = { Icon(Icons.Filled.MusicNote, null) },
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    playback.error ?: "반주만 · 카운트인 후 시작",
+                    color = if (playback.error != null) MaterialTheme.colorScheme.error else dim,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepButton(label: String, color: Color = Color.Unspecified, onStep: () -> Unit) {
     val step by rememberUpdatedState(onStep)
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
@@ -1279,7 +1428,7 @@ private fun StepButton(label: String, onStep: () -> Unit) {
             wait = (wait - 15).coerceAtLeast(60)
         }
     }
-    TextButton(onClick = { if (!repeated) step(); repeated = false }, interactionSource = source) { Text(label) }
+    TextButton(onClick = { if (!repeated) step(); repeated = false }, interactionSource = source) { Text(label, color = color) }
 }
 
 
