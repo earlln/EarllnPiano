@@ -126,6 +126,8 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 
 private val Bar = Color(0xFF202124)
 private val BarText = Color(0xFFEEEEEE)
@@ -173,6 +175,8 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
     var tappedChord by remember { mutableStateOf<String?>(null) }
     // Sing-along: the lyrics large (or the score larger), the accompaniment without the tune.
     var karaoke by remember { mutableStateOf(false) }
+    // The score (or the sing-along) alone on the whole screen: no bars of the app or the phone.
+    var fullscreen by remember { mutableStateOf(false) }
     var karaokeScore by remember { mutableStateOf(lookPrefs.getBoolean("karaokeScore", false)) }
     // What the sounds and verses were before it, put back after.
     var beforeKaraoke by remember { mutableStateOf<List<Boolean>?>(null) }
@@ -351,9 +355,12 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
         else { keepTempo(); onBack() }
     }
     BackHandler { leave() }
+    BackHandler(enabled = fullscreen) { fullscreen = false }
+    LaunchedEffect(state.editing) { if (state.editing) fullscreen = false }
+    FullscreenBars(fullscreen)
 
-    Column(Modifier.fillMaxSize().background(if (karaoke) KaraokeBack else Color.White).then(if (karaoke) Modifier.statusBarsPadding() else Modifier)) {
-        if (!karaoke) Surface(color = Bar, contentColor = BarText) {
+    Column(Modifier.fillMaxSize().background(if (karaoke) KaraokeBack else Color.White).then(if (karaoke && !fullscreen) Modifier.statusBarsPadding() else Modifier)) {
+        if (!karaoke && !fullscreen) Surface(color = Bar, contentColor = BarText) {
             Row(
                 Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -388,6 +395,7 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
                         modifier = Modifier.widthIn(min = 36.dp),
                     ) { Text("0", color = if (moved) Color(0xFF8AB4F8) else Color(0xFF777777), fontWeight = FontWeight.Bold) }
                     TextButton(onClick = { shift = Math.floorMod(shift + 1, 12); ScoreLibrary.setShift(scoreId, shift) }) { Text("+1", color = BarText) }
+                    IconButton(onClick = { fullscreen = true }) { Icon(Icons.Filled.Fullscreen, "전체화면") }
                     IconButton(onClick = { player.stop(); vm.setEditing(true) }) { Icon(Icons.Filled.Edit, "고치기") }
                 }
                 Box {
@@ -563,6 +571,25 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
                     onRendered = { player.invalidate(); player.loadTempo(); if (karaoke) syncKaraoke() },
                 )
             }
+            if (fullscreen) {
+                // Only what is needed while playing, small and see-through in a corner.
+                Row(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(12.dp)
+                        .background(Color(0x99000000), MaterialTheme.shapes.large),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CompositionLocalProvider(LocalContentColor provides Color.White) {
+                        if (playback.playing) {
+                            IconButton(onClick = player::pause) { Icon(Icons.Filled.Pause, "일시정지") }
+                        } else {
+                            IconButton(onClick = { player.play(startMeasure) }) { Icon(Icons.Filled.PlayArrow, if (playback.paused) "이어서 재생" else "재생") }
+                        }
+                        IconButton(onClick = { fullscreen = false }) { Icon(Icons.Filled.FullscreenExit, "전체화면 나가기") }
+                    }
+                }
+            }
             if (state.message != null) {
                 LaunchedEffect(state.message) {
                     kotlinx.coroutines.delay(2500)
@@ -580,8 +607,11 @@ fun NotationScreen(scoreId: String, onBack: () -> Unit, onOpenOriginal: () -> Un
         if (state.editing && vm.score != null) {
             HorizontalDivider()
             EditPanel(vm, state, onSound = { midi -> page.run("window.PianoPlayer && PianoPlayer.tap($midi)") })
+        } else if (fullscreen) {
+            // The bars are away; the corner buttons stand in for them.
         } else if (karaoke && vm.score != null) {
             KaraokeBar(
+                onFullscreen = { fullscreen = true },
                 playback = playback,
                 showScore = karaokeScore,
                 onShowScore = { on -> karaokeScore = on; lookPrefs.edit().putBoolean("karaokeScore", on).apply() },
@@ -1329,6 +1359,25 @@ private fun KeyChips(current: Int, onPick: (Int) -> Unit) {
 /** A button that steps once when tapped, and again and again while held down. */
 private val KaraokeBack = Color(0xFF101418)
 
+/** Hides the phone's status and navigation bars while [on]; a swipe shows them a moment. */
+@Composable
+private fun FullscreenBars(on: Boolean) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(on) {
+        var c: android.content.Context? = view.context
+        while (c is android.content.ContextWrapper && c !is android.app.Activity) c = c.baseContext
+        val window = (c as? android.app.Activity)?.window
+        val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+        if (controller != null && on) {
+            controller.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            if (on) controller?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
+}
+
 /**
  * The sing-along's controls, on dark: play, the tempo, the key (to suit the voice), the tune
  * as a guide or not, and lyrics or the score larger.
@@ -1347,6 +1396,7 @@ private fun KaraokeBar(
     onTempo: (Int?) -> Unit,
     onMelody: (Boolean) -> Unit,
     onClose: () -> Unit,
+    onFullscreen: () -> Unit,
 ) {
     var pending by remember { mutableStateOf<Int?>(null) }
     val bpm = pending ?: playback.bpm ?: playback.baseBpm
@@ -1375,6 +1425,7 @@ private fun KaraokeBar(
                     IconButton(onClick = onPlay) { Icon(Icons.Filled.PlayArrow, if (playback.paused) "이어서 재생" else "재생") }
                 }
                 IconButton(onClick = onStop, enabled = playback.playing || playback.paused) { Icon(Icons.Filled.Stop, "정지") }
+                IconButton(onClick = onFullscreen) { Icon(Icons.Filled.Fullscreen, "전체화면") }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { onShowScore(false) }) { Text("가사", color = if (!showScore) accent else dim, fontWeight = FontWeight.Bold) }
                 TextButton(onClick = { onShowScore(true) }) { Text("악보", color = if (showScore) accent else dim, fontWeight = FontWeight.Bold) }
