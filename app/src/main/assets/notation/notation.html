@@ -31,6 +31,31 @@
   #ep-arrow { position: absolute; left: 0; top: 0; z-index: 4; pointer-events: none; overflow: visible;
     transition: opacity .5s; }
   #ep-arrow.ep-gone { opacity: 0; }
+  /* Sing-along: the lyrics large on a dark screen, the line being sung and the next. */
+  #ep-karaoke { position: fixed; inset: 0; z-index: 20; background: #101418; color: #fff; display: none;
+    flex-direction: column; justify-content: center; padding: 12px 14px; box-sizing: border-box;
+    font-family: sans-serif; overflow: hidden; }
+  body.ep-karaoke #ep-karaoke { display: flex; }
+  #ep-karaoke .k-top { position: absolute; top: 10px; left: 14px; right: 14px; display: flex;
+    justify-content: space-between; font-size: 14px; color: #8A96A3; }
+  #ep-karaoke .k-verse { color: #FFD54F; font-weight: bold; }
+  #ep-karaoke .k-line { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: center;
+    line-height: 1.1; min-height: 1.6em; }
+  #ep-karaoke .k-now { font-size: min(10vw, 8vh, 64px); font-weight: bold; }
+  #ep-karaoke .k-next { font-size: min(7vw, 5.5vh, 44px); color: #6C7885; margin-top: 4vh; }
+  #ep-karaoke .k-t { display: inline-flex; flex-direction: column; align-items: flex-start; }
+  #ep-karaoke .k-c { font-size: .45em; color: #FFB74D; font-weight: bold; min-height: 1.15em; white-space: nowrap; }
+  #ep-karaoke .k-next .k-c { color: #8D6E63; }
+  #ep-karaoke .k-s { transition: color .12s; white-space: pre; }
+  #ep-karaoke .k-now .k-s.k-sung { color: #4FC3F7; }
+  #ep-karaoke .k-gap { width: .4em; }
+  #ep-karaoke .k-w { display: inline-flex; flex-wrap: nowrap; align-items: flex-end; }
+  #ep-karaoke .k-cue { height: 1.6em; margin-bottom: 2vh; text-align: center; font-size: min(6vw, 4vh, 30px);
+    color: #FFD54F; font-weight: bold; }
+  #ep-karaoke .k-dot { display: inline-block; width: .7em; height: .7em; margin: 0 .25em; border-radius: 50%;
+    background: #37414B; vertical-align: middle; }
+  #ep-karaoke .k-dot.k-on { background: #FFD54F; }
+  #ep-karaoke .k-empty { color: #6C7885; font-size: 18px; text-align: center; }
 </style>
 <script src="verovio-toolkit-wasm.js"></script>
 <script src="piano.js"></script>
@@ -855,6 +880,237 @@
     placePreview();
   }
 
+  /* --- Sing-along ------------------------------------------------------------------------ */
+
+  // On or off; the lyrics read from the drawn score (built when needed); how many times each
+  // measure has been played since playing began (the verse to show); the syllable being sung.
+  var karaokeOn = false, kData = null, kVisits = {}, kLastMeasure = null, kSungAny = false, kShown = '', kTitle = '';
+
+  function hasHangul(t) { return /[\u3131-\uD79D]/.test(t); }
+  function escText(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+  /**
+   * Every line of the score as tokens to sing: [{sys, first (measure id), tokens: [{id, verses:
+   * {n: {text, pos}}, chord, space}]}], the chords placed over the syllable they are written at.
+   */
+  function karaokeData() {
+    if (kData) return kData;
+    var out = { lines: [], onsets: {}, verses: 1 };
+    try {
+      var mei = new DOMParser().parseFromString(tk.getMEI(), 'application/xml');
+      var syl = {}, notes = mei.getElementsByTagName('note');
+      for (var i = 0; i < notes.length; i++) {
+        var vs = notes[i].getElementsByTagName('verse'), got = null;
+        for (var j = 0; j < vs.length; j++) {
+          var n = +(vs[j].getAttribute('n') || (j + 1)), sy = vs[j].getElementsByTagName('syl'), text = '', pos = 's';
+          for (var k = 0; k < sy.length; k++) {
+            text += sy[k].textContent;
+            pos = sy[k].getAttribute('wordpos') || pos;
+          }
+          text = text.replace(/\s+/g, ' ').trim();
+          if (!text) continue;
+          got = got || {};
+          got[n] = { text: text, pos: pos };
+          if (n > out.verses) out.verses = n;
+        }
+        if (got) syl[notes[i].getAttribute('xml:id')] = got;
+      }
+      // Where each note first sounds, in quarters and ms; later passes are found by time.
+      var firstQ = {}, map = timemap || tk.renderToTimemap({ includeMeasures: true }) || [];
+      for (var t = 0; t < map.length; t++) {
+        var on = map[t].on || [];
+        for (var o = 0; o < on.length; o++) {
+          var id = on[o].replace(/-rend\d+$/, '');
+          if (firstQ[id] === undefined) firstQ[id] = map[t].qstamp;
+          (out.onsets[id] = out.onsets[id] || []).push(map[t].tstamp);
+        }
+      }
+      var all = lines();
+      for (var l = 0; l < all.length; l++) {
+        var sys = all[l], tokens = [], measures = sys.querySelectorAll('g.measure');
+        for (var mi = 0; mi < measures.length; mi++) {
+          var meas = measures[mi];
+          var events = [].slice.call(meas.querySelectorAll('g.note, g.rest')).filter(function (e) {
+            return !closestG(e.parentNode, 'note') && !e.closest('g.graceGrp');
+          });
+          var at = events.map(function (e) {
+            var h = e.querySelector('g.notehead') || e;
+            try { return h.getBBox().x; } catch (x) { return 0; }
+          });
+          var chords = {};
+          var harms = meas.querySelectorAll('g.harm');
+          for (var hi = 0; hi < harms.length; hi++) {
+            var hx, best = -1, bd = Infinity;
+            try { hx = harms[hi].getBBox().x; } catch (x) { continue; }
+            for (var ei = 0; ei < events.length; ei++) {
+              var d = Math.abs(at[ei] - hx);
+              if (d < bd) { bd = d; best = ei; }
+            }
+            // Sharps and flats are music-font glyphs in the drawing.
+            var name = (harms[hi].textContent || '').replace(/\s+/g, '')
+              .replace(/[\uEA66\uE262\uED62]/g, '♯').replace(/[\uEA64\uE260\uED60]/g, '♭')
+              .replace(/[\uEA65\uE261\uED61]/g, '♮').replace(/[\uEA67\uE263\uED63]/g, '𝄪')
+              .replace(/[\uEA63\uE264\uED64]/g, '𝄫').replace(/[\uE000-\uF8FF]/g, '');
+            if (best >= 0 && name) chords[best] = (chords[best] ? chords[best] + ' ' : '') + name;
+          }
+          for (var e2 = 0; e2 < events.length; e2++) {
+            var eid = events[e2].getAttribute('data-id'), ly = syl[eid];
+            if (!ly && !chords[e2]) continue;
+            tokens.push({ id: ly ? eid : null, verses: ly || null, chord: chords[e2] || '', q: firstQ[eid] });
+          }
+        }
+        // Where words part: as the lyrics say; for Korean, written a syllable to a note,
+        // where a beat or more goes by before the next syllable, or a chord stands alone.
+        var prev = null;
+        for (var z = 0; z < tokens.length; z++) {
+          var tk2 = tokens[z];
+          if (!tk2.verses) { tk2.space = tokens.length > 0 && z > 0; prev = null; continue; }
+          if (prev) {
+            var pv = prev.verses[1] || prev.verses[Object.keys(prev.verses)[0]];
+            if (pv.pos === 'i' || pv.pos === 'm') tk2.space = false;
+            else if (hasHangul(pv.text)) tk2.space = !(tk2.q - prev.q < 1 - 1e-6);
+            else tk2.space = true;
+          }
+          prev = tk2;
+        }
+        var fm = measures[0] && measures[0].getAttribute('data-id');
+        out.lines.push({ sys: sys, first: fm, tokens: tokens, sung: tokens.some(function (x) { return !!x.verses; }) });
+      }
+    } catch (err) { /* no lyrics to show */ }
+    return (kData = out);
+  }
+
+  /** The verse a note shows when [verse] is sung: that one, or the nearest it has. */
+  function verseOf(verses, verse) {
+    if (verses[verse]) return verses[verse];
+    for (var v = verse - 1; v >= 1; v--) if (verses[v]) return verses[v];
+    return verses[Object.keys(verses)[0]];
+  }
+
+  function lineHtml(line, verse, cls, cur) {
+    if (!line) return '<div class="k-line ' + cls + '"></div>';
+    // A word is kept whole on a row.
+    var h = '<span class="k-w">', si = 0;
+    for (var i = 0; i < line.tokens.length; i++) {
+      var t = line.tokens[i];
+      if (t.space) h += '</span><span class="k-gap"></span><span class="k-w">';
+      var text = t.verses ? verseOf(t.verses, verse).text : ' ';
+      var sung = t.verses && cur !== null && si <= cur ? ' k-sung' : '';
+      h += '<span class="k-t"><span class="k-c">' + escText(t.chord || '') + '</span><span class="k-s' + sung + '">' + escText(text) + '</span></span>';
+      if (t.verses) si++;
+    }
+    return '<div class="k-line ' + cls + '">' + h + '</span></div>';
+  }
+
+  function karaokeBox() {
+    var box = document.getElementById('ep-karaoke');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'ep-karaoke';
+      // Taps here pick nothing in the score underneath.
+      box.addEventListener('click', function (e) { e.stopPropagation(); }, true);
+      document.body.appendChild(box);
+    }
+    return box;
+  }
+
+  function lineOfMeasure(data, id) {
+    var m = measureEl(id), sys = m && closestG(m, 'system');
+    for (var i = 0; i < data.lines.length; i++) if (data.lines[i].sys === sys) return i;
+    return -1;
+  }
+
+  /** The next time after [ms] that note [id] sounds. */
+  function nextOnset(data, id, ms) {
+    var list = data.onsets[id] || [];
+    for (var i = 0; i < list.length; i++) if (list[i] > ms) return list[i];
+    return null;
+  }
+
+  /** Draws the sing-along screen for [ms] into the sound (-1: not playing). */
+  function karaokeUpdate(ms) {
+    if (!karaokeOn || !tk) return;
+    var data = karaokeData(), box = karaokeBox();
+    if (!data.lines.some(function (l) { return l.sung; })) {
+      var none = '<div class="k-empty">이 악보에는 가사가 없습니다.<br>위의 "악보"로 바꿔 보세요.</div>';
+      if (kShown !== none) { box.innerHTML = none; kShown = none; }
+      return;
+    }
+    var idx, verse = 1, cur = null;
+    if (ms >= 0) {
+      advance(ms);
+      var here = (mapMeasure || '').replace(/-rend\d+$/, '');
+      if (here && here !== kLastMeasure) { kVisits[here] = (kVisits[here] || 0) + 1; kLastMeasure = here; }
+      idx = lineOfMeasure(data, here);
+      verse = Math.max(1, kVisits[here] || 1);
+    } else {
+      var st = document.querySelector('#score g.measure.ep-start');
+      idx = lineOfMeasure(data, st ? st.getAttribute('data-id') : (data.lines[0] && data.lines[0].first));
+    }
+    if (idx < 0) idx = 0;
+    // Skip lines with nothing to sing (an introduction) to the first that has.
+    var line = data.lines[idx];
+    // The syllable sung now: the last of this line that is sounding or has sounded.
+    if (ms >= 0 && line) {
+      var si = -1;
+      for (var i = 0; i < line.tokens.length; i++) {
+        var t = line.tokens[i];
+        if (!t.verses) continue;
+        si++;
+        if (playing.indexOf(t.id) >= 0) { cur = si; kSungAny = true; }
+      }
+      if (cur === null && line.kCur !== undefined && line.kVerse === verse && line.kPass === kVisits[kLastMeasure]) cur = line.kCur;
+      line.kCur = cur; line.kVerse = verse; line.kPass = kVisits[kLastMeasure];
+      if (cur === null) cur = -1;
+    }
+    // The next line: where a repeat or D.S. goes, else the one below.
+    var next = null, nextVerse = 1, jump = ms >= 0 ? jumpTarget(ms) : null;
+    if (jump && jump.measure) {
+      var jid = jump.measure.getAttribute('data-id');
+      var ji = lineOfMeasure(data, jid);
+      next = ji >= 0 ? data.lines[ji] : null;
+      nextVerse = (kVisits[jid] || 0) + 1;
+    } else if (data.lines[idx + 1]) {
+      next = data.lines[idx + 1];
+      nextVerse = (kVisits[next.first] || 0) + 1;
+    }
+    // Before the singing starts, and between verses: beats counted down to the next syllable.
+    var cue = '';
+    if (ms >= 0) {
+      var want = null;
+      var sIdx = -1;
+      for (var a = 0; a < (line ? line.tokens.length : 0); a++) {
+        if (!line.tokens[a].verses) continue;
+        sIdx++;
+        if (sIdx > cur) { want = line.tokens[a].id; break; }
+      }
+      if (!want && next) for (var b = 0; b < next.tokens.length; b++) if (next.tokens[b].verses) { want = next.tokens[b].id; break; }
+      var when = want ? nextOnset(data, want, ms) : null;
+      var tempo = 120;
+      for (var c = mapAt; c >= 0; c--) if (timemap[c] && timemap[c].tempo) { tempo = timemap[c].tempo; break; }
+      var beat = 60000 / tempo, left = when === null ? 0 : (when - ms) / beat;
+      var silent = !playing.some(function (id) { return !!(data.onsets[id] && kHasLyric(data, id)); });
+      if (silent && left > 1.2 && (cur < 0 || left > 2.5)) {
+        var dots = '';
+        if (left <= 4.2) for (var d = 4; d >= 1; d--) dots += '<span class="k-dot' + (left > d - 1 + 0.2 ? ' k-on' : '') + '"></span>';
+        cue = (kSungAny ? '간주' : '전주') + (dots ? ' ' + dots : ' ♪');
+      }
+    }
+    var top = '<div class="k-top"><span>' + escText(kTitle) + '</span><span class="k-verse">' +
+      (data.verses > 1 ? verse + '절' : '') + '</span></div>';
+    var html = top + '<div class="k-cue">' + cue + '</div>' + lineHtml(line, verse, 'k-now', ms >= 0 ? cur : null) +
+      lineHtml(next, nextVerse, 'k-next', null);
+    if (html !== kShown) { box.innerHTML = html; kShown = html; }
+  }
+
+  function kHasLyric(data, id) {
+    for (var i = 0; i < data.lines.length; i++) {
+      var tks = data.lines[i].tokens;
+      for (var j = 0; j < tks.length; j++) if (tks[j].id === id) return true;
+    }
+    return false;
+  }
+
   // The fold made by foldLines: {mover, hidden, marker, dy (screen px), back}.
   var fold = null;
 
@@ -1024,6 +1280,9 @@
         if (loopIds) EP.markLoop(loopIds[0], loopIds[1]);
         if (opts.selection) EP.select(opts.selection, false);
         if (opts.keepScroll) window.scrollTo(0, keep);
+        kData = null;
+        kShown = '';
+        if (karaokeOn) karaokeUpdate(window.PianoPlayer ? PianoPlayer.position() : -1);
         if (again) return;
         host.onRendered(tk.getPageCount());
         // Ready the piano's notes in the background, so pressing play starts at once.
@@ -1078,6 +1337,7 @@
       tk.setOptions({ midiTempoAdjustment: adjust || 1 });
       var midi = tk.renderToMIDI();
       timemap = tk.renderToTimemap({ includeMeasures: true });
+      kData = null;
       mapAt = 0;
       mapMeasure = null;
       if (metronome || melody === false || chords) {
@@ -1144,6 +1404,17 @@
         placePreview();
         followArrow(ms);
       }
+      if (ms < 0) { kVisits = {}; kLastMeasure = null; kSungAny = false; }
+      karaokeUpdate(ms);
+    },
+
+    /** The sing-along screen over the score, or not; [title]: the song's. */
+    karaoke: function (on, title) {
+      karaokeOn = !!on;
+      kTitle = title || '';
+      kShown = '';
+      document.body.classList.toggle('ep-karaoke', karaokeOn);
+      if (karaokeOn) karaokeUpdate(PianoPlayer.position ? PianoPlayer.position() : -1);
     },
 
     /**
@@ -1155,6 +1426,7 @@
       opts = opts || {};
       var s = EP.sound(adjust, startMeasure, metronome, melody, !!opts.chords, opts.chordStyle);
       if (!s) return null;
+      if (fromMs === null || fromMs === undefined) { kVisits = {}; kLastMeasure = null; kSungAny = false; }
       var at = fromMs === null || fromMs === undefined ? s.start : fromMs;
       // Measures a to b over and over: from a, the Fine aside.
       var span = opts.loop ? loopSpan(timemap, opts.loop[0], opts.loop[1]) : null;
