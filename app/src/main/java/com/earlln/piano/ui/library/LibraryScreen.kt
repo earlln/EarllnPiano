@@ -235,8 +235,6 @@ fun LibraryScreen(
             ScoreRow(score = score, hit = hit, onClick = { onOpen(score) })
         }
     }
-
-    }
     }
 }
 
