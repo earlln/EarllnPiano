@@ -369,6 +369,12 @@
     return Math.max(from, unstretched(stretched(from) + (ctx.currentTime - t0) * 1000));
   }
 
+  /** While a count-in is being clicked, how long until the music starts (ms); else 0. */
+  function leadIn() {
+    if (pausedAt !== null || !running || !ctx) return 0;
+    return Math.max(0, (t0 - ctx.currentTime) * 1000);
+  }
+
   /** Schedules what sounds in the next moment, and ends when everything has sounded. */
   function tick() {
     if (!running) return;
@@ -476,6 +482,7 @@
     },
 
     position: position,
+    leadIn: leadIn,
 
     pause: function () {
       api._token = null;          // still loading: do not start when done
