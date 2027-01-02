@@ -21,9 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.PhotoFilter
 import androidx.compose.material.icons.filled.Piano
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material3.Icon
@@ -131,21 +129,6 @@ fun HomeScreen(
             item {
                 HomeButton(Icons.Filled.AddPhotoAlternate, "악보 가져오기", "캡처·사진에서 자동 자르기") {
                     onNavigate(Destination.IMPORT)
-                }
-            }
-            item {
-                val missing = library.scores.count { it.meta.title.isBlank() || it.meta.chords.isEmpty() || it.meta.key.isBlank() }
-                HomeButton(
-                    Icons.Filled.AutoFixHigh,
-                    "곡 정보 일괄 읽기",
-                    if (missing > 0) "정보가 빈 곡 ${missing}곡 · 제목·코드·키 한 번에 채우기" else "제목·코드·키를 한 번에 채우기",
-                ) {
-                    onNavigate(Destination.BATCH)
-                }
-            }
-            item {
-                HomeButton(Icons.Filled.PhotoFilter, "악보 코드 변환", "악보 사진의 코드를 원하는 키로") {
-                    onNavigate(Destination.CONVERTER)
                 }
             }
             item {

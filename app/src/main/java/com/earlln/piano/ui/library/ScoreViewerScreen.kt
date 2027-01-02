@@ -125,13 +125,7 @@ import com.earlln.piano.ui.theme.Violet300
 import kotlinx.coroutines.launch
 import android.content.Context
 import android.net.Uri
-import androidx.compose.material.icons.filled.FindReplace
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.earlln.piano.sheet.ConverterStage
-import com.earlln.piano.sheet.PickerTarget
-import com.earlln.piano.sheet.SheetConverterViewModel
-import com.earlln.piano.ui.screens.ChordPickerSheet
-import com.earlln.piano.ui.screens.SheetEditorDialog
 import com.earlln.piano.util.ImageIo
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -189,19 +183,6 @@ fun ScoreViewerScreen(
     var showEditor by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
-    // Fixing a chord or two of one page where it stands: no key, no converter screen.
-    val fixer: SheetConverterViewModel = viewModel(key = "fix-$scoreId")
-    val fix by fixer.state.collectAsState()
-    var fixing by remember { mutableStateOf(false) }
-    var fixPage by remember { mutableIntStateOf(0) }
-    var fixSaving by remember { mutableStateOf<String?>(null) }
-    var fixError by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(status) {
-        if (status == FIX_SAVED) {
-            delay(2500)
-            status = null
-        }
-    }
     var menuOpen by remember { mutableStateOf(false) }
     var confirmRestore by remember { mutableStateOf(false) }
 
@@ -369,27 +350,6 @@ fun ScoreViewerScreen(
                                 leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
                                 onClick = { menuOpen = false; showEditor = true },
                             )
-                            DropdownMenuItem(
-                                text = { Text("이 페이지 코드 고치기") },
-                                leadingIcon = { Icon(Icons.Filled.FindReplace, contentDescription = null) },
-                                onClick = {
-                                    menuOpen = false
-                                    val index = pager.currentPage
-                                    val page = list[index]
-                                    status = "코드 읽는 중…"
-                                    scope.launch {
-                                        val file = runCatching { PageLoader.exportForConverter(page, context.cacheDir) }.getOrNull()
-                                        if (file == null) {
-                                            status = "페이지를 열지 못했습니다."
-                                            return@launch
-                                        }
-                                        fixPage = index
-                                        fixError = null
-                                        fixing = true
-                                        fixer.openForFix(file, score.meta.key)
-                                    }
-                                },
-                            )
                             if (score.hasOriginal) {
                                 DropdownMenuItem(
                                     text = { Text("원본으로 되돌리기") },
@@ -438,98 +398,6 @@ fun ScoreViewerScreen(
             pages = list,
             onDismiss = { showEditor = false },
         )
-    }
-
-    // Reading done: the editor is up, or the page could not be read and fixing stops.
-    LaunchedEffect(fixing, fix.stage, fix.editorOpen) {
-        if (!fixing || fix.stage == ConverterStage.ANALYZING) return@LaunchedEffect
-        if (fix.editorOpen) {
-            status = null
-        } else if (fixSaving == null) {
-            status = fix.message ?: "페이지를 열지 못했습니다."
-            fixing = false
-            fixer.endFix()
-        }
-    }
-
-    if (fixing && fix.editorOpen) {
-        fix.sourceBitmap?.let { page ->
-            SheetEditorDialog(
-                original = page,
-                converted = null,
-                startWithConverted = false,
-                markingColor = fix.markingColor.argb,
-                entries = fix.entries,
-                labels = fix.conversions.associate { (entry, conversion) ->
-                    val drawn = fix.drawnSymbol(entry, conversion)
-                    entry.id to if (fix.redraws(entry, conversion)) "${entry.rawText} → $drawn" else drawn
-                },
-                missed = fix.openMissed,
-                selectedIds = fix.selectedIds,
-                selectedMissed = fix.selectedMissed,
-                changedCount = fix.changedCount,
-                onTap = fixer::tapAt,
-                onHold = fixer::holdAt,
-                onCorrect = fixer::beginCorrection,
-                onDelete = fixer::deleteSelected,
-                onAdoptMissed = fixer::adoptMissed,
-                onDismissMissed = fixer::dismissMissed,
-                onClearSelection = fixer::clearSelection,
-                onApply = apply@{
-                    if (fixSaving != null) return@apply
-                    fixError = null
-                    if (fix.changedCount == 0) {
-                        fixError = "고칠 코드를 꾹 눌러 바꿔 주세요"
-                        return@apply
-                    }
-                    val pagesNow = list
-                    val index = fixPage
-                    scope.launch {
-                        fixSaving = "저장하는 중…"
-                        try {
-                            val fixed = fixer.renderFixed() ?: throw IOException("페이지를 그리지 못했습니다.")
-                            val files = pagesNow.mapIndexed { i, p -> pageFile(context, i, p, fixed.takeIf { i == index }) }
-                            ScoreLibrary.replaceWithConverted(score.id, files, score.meta) { done, total ->
-                                fixSaving = "저장소에 올리는 중… ($done/$total)"
-                            }
-                            fixing = false
-                            fixer.endFix()
-                            status = FIX_SAVED
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            fixError = "저장 실패: ${e.message ?: "알 수 없는 오류"}"
-                        } finally {
-                            fixSaving = null
-                        }
-                    }
-                },
-                onClose = {
-                    if (fixSaving == null) {
-                        fixing = false
-                        fixer.endFix()
-                    }
-                },
-                applyText = fixSaving ?: fixError ?: if (fix.changedCount == 0) {
-                    "고칠 코드를 꾹 눌러 바꿔 주세요"
-                } else {
-                    "저장 (${fix.changedCount}개 고침)"
-                },
-            )
-        }
-        fix.pickerTarget?.let { target ->
-            val named = (target as? PickerTarget.Entries)
-                ?.let { entries -> fix.entries.firstOrNull { it.id in entries.ids } }
-            ChordPickerSheet(
-                originalText = named?.rawText ?: (target as? PickerTarget.Spot)?.readAs,
-                suggestion = named?.original,
-                transpose = fixer::transposeForPage,
-                untranspose = fixer::originalForPage,
-                onDismiss = fixer::cancelPicker,
-                onPickRead = { fixer.applyChord(it) },
-                onPickDrawn = fixer::applyDrawnChord,
-            )
-        }
     }
 
     if (confirmRestore) {
@@ -820,34 +688,7 @@ private fun ToolButton(icon: ImageVector, label: String, onClick: () -> Unit, ac
     }
 }
 
-private const val FIX_SAVED = "저장했습니다."
-
 /** Where the reading of a score's notes stands, as far as the viewer knows. */
 private enum class NotesWatch { IDLE, READING, CHECKING, FAILED }
 
-/**
- * Page [index] of a score as a file to save back: [replacement] if this is the page that
- * was fixed, otherwise the page as it is. A PDF page comes out as a picture, since the
- * saved score is a set of pictures, as a converted one is.
- */
-private suspend fun pageFile(context: Context, index: Int, page: ViewPage, replacement: Bitmap?): ScoreLibrary.NewFile =
-    withContext(Dispatchers.IO) {
-        val number = "%02d".format(index + 1)
-        fun jpeg(bitmap: Bitmap) = ByteArrayOutputStream().use { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
-            out.toByteArray()
-        }
-        when {
-            replacement != null -> ScoreLibrary.NewFile("$number.jpg", jpeg(replacement))
-            page is ViewPage.Image -> {
-                val ext = page.path.substringAfterLast('.', "jpg").lowercase()
-                ScoreLibrary.NewFile("$number.$ext", ScoreLibrary.file(page.path).readBytes())
-            }
-            else -> {
-                val file = PageLoader.exportForConverter(page, context.cacheDir) ?: throw IOException("페이지를 열지 못했습니다.")
-                val bitmap = ImageIo.loadBitmap(context, Uri.fromFile(file)) ?: throw IOException("페이지를 열지 못했습니다.")
-                ScoreLibrary.NewFile("$number.jpg", jpeg(bitmap))
-            }
-        }
-    }
 

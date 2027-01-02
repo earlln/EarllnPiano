@@ -57,14 +57,9 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.earlln.piano.BuildConfig
 import com.earlln.piano.music.Note
-import com.earlln.piano.library.BatchMode
-import com.earlln.piano.library.BatchRequest
-import com.earlln.piano.ui.library.BatchHubScreen
-import com.earlln.piano.ui.library.BatchReadScreen
 import com.earlln.piano.ui.library.ImportScreen
 import com.earlln.piano.ui.library.LibraryScreen
 import com.earlln.piano.ui.library.RepoSettingsScreen
-import com.earlln.piano.ui.library.ScoreConvertScreen
 import com.earlln.piano.ui.library.ScoreViewerScreen
 import com.earlln.piano.ui.screens.AboutScreen
 import com.earlln.piano.ui.screens.ChordDetailScreen
@@ -72,7 +67,6 @@ import com.earlln.piano.ui.screens.ChordListScreen
 import com.earlln.piano.ui.screens.HomeScreen
 import com.earlln.piano.ui.screens.ScaleScreen
 import com.earlln.piano.ui.screens.SettingsScreen
-import com.earlln.piano.ui.screens.SheetConverterScreen
 import com.earlln.piano.update.AppUpdater
 import kotlinx.coroutines.launch
 
@@ -89,13 +83,6 @@ fun PianoCodeApp() {
     // Full-screen pages that draw their own toolbar: the score viewer and the notation. The
     // app bar over the notation covered its toolbar, keys and all, under a "코드 상세" title.
     val isViewer = currentRoute?.startsWith("score/") == true || currentRoute?.startsWith("notation/") == true
-    val isConvertScore = currentRoute?.startsWith("convert/") == true
-    val batchMode = if (currentRoute?.startsWith("batchread/") == true) {
-        BatchMode.entries.firstOrNull { it.route == backStackEntry?.arguments?.getString("mode") }
-    } else {
-        null
-    }
-    val isBatchPage = baseRoute == "converter" && backStackEntry?.arguments?.getInt("batch", -1)?.let { it >= 0 } == true
 
     fun go(item: Destination) {
         if (item.route == baseRoute) return
@@ -167,12 +154,7 @@ fun PianoCodeApp() {
                     title = {
                         if (!isHome) {
                             Text(
-                                when {
-                                    isConvertScore -> "악보 전체 코드 변환"
-                                    batchMode != null -> batchMode.title
-                                    isBatchPage -> "페이지 고치기"
-                                    else -> destination?.title ?: "코드 상세"
-                                },
+                                destination?.title ?: "코드 상세",
                                 maxLines = 1,
                             )
                         }
@@ -258,35 +240,6 @@ private fun AppNavHost(
                 contentPadding = contentPadding,
                 onOpen = { navController.navigate(openRoute(it)) },
                 onConnect = { onGo(Destination.REPO) },
-                onBatchRead = { mode, ids ->
-                    BatchRequest.ids = ids
-                    navController.navigate("batchread/${mode.route}")
-                },
-            )
-        }
-        composable(Destination.BATCH.route) {
-            BatchHubScreen(
-                contentPadding = contentPadding,
-                onRun = { mode, ids ->
-                    BatchRequest.ids = ids
-                    navController.navigate("batchread/${mode.route}")
-                },
-                onPick = {
-                    BatchRequest.openPicking = true
-                    navController.navigate(Destination.LIBRARY.route)
-                },
-                onConnect = { onGo(Destination.REPO) },
-            )
-        }
-        composable(
-            route = "batchread/{mode}",
-            arguments = listOf(navArgument("mode") { type = NavType.StringType }),
-        ) { entry ->
-            val mode = BatchMode.entries.firstOrNull { it.route == entry.arguments?.getString("mode") } ?: BatchMode.TITLE
-            BatchReadScreen(
-                mode = mode,
-                contentPadding = contentPadding,
-                onDone = { navController.popBackStack() },
             )
         }
         composable(Destination.IMPORT.route) {
@@ -334,22 +287,6 @@ private fun AppNavHost(
                 },
             )
         }
-        composable(
-            route = Routes.CONVERT_SCORE,
-            arguments = listOf(navArgument("id") { type = NavType.StringType }),
-        ) { entry ->
-            ScoreConvertScreen(
-                scoreId = entry.arguments?.getString("id").orEmpty(),
-                contentPadding = contentPadding,
-                onEditPage = { navController.navigate(Routes.converterBatchPage(it)) },
-                onSavedInPlace = { navController.popBackStack() },
-                onSavedNew = { id ->
-                    navController.navigate(Routes.score(id)) {
-                        popUpTo(Routes.CONVERT_SCORE) { inclusive = true }
-                    }
-                },
-            )
-        }
         composable(Destination.CHORDS.route) {
             ChordListScreen(
                 contentPadding = contentPadding,
@@ -364,22 +301,6 @@ private fun AppNavHost(
                 onChordClick = { chord ->
                     navController.navigate(Routes.chordDetail(chord.root, chord.quality.id))
                 },
-            )
-        }
-        composable(
-            route = Routes.CONVERTER,
-            arguments = listOf(
-                navArgument("file") { type = NavType.StringType; nullable = true; defaultValue = null },
-                navArgument("key") { type = NavType.StringType; nullable = true; defaultValue = null },
-                navArgument("batch") { type = NavType.IntType; defaultValue = -1 },
-            ),
-        ) { entry ->
-            SheetConverterScreen(
-                contentPadding = contentPadding,
-                initialFile = entry.arguments?.getString("file"),
-                initialKey = entry.arguments?.getString("key"),
-                batchPage = entry.arguments?.getInt("batch")?.takeIf { it >= 0 },
-                onBatchApplied = { navController.popBackStack() },
             )
         }
         composable(Destination.SETTINGS.route) {
