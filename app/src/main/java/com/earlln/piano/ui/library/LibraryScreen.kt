@@ -8,8 +8,6 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableStateListOf
-import com.earlln.piano.library.BatchMode
-import com.earlln.piano.library.BatchRequest
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -96,14 +94,9 @@ fun LibraryScreen(
     contentPadding: PaddingValues,
     onOpen: (Score) -> Unit,
     onConnect: () -> Unit,
-    onBatchRead: (BatchMode, List<String>) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val state by ScoreLibrary.state.collectAsState()
-    // Picking scores for a batch reading.
-    var selecting by rememberSaveable { mutableStateOf(BatchRequest.openPicking) }
-    val selected = remember { mutableStateListOf<String>() }
-    LaunchedEffect(Unit) { BatchRequest.openPicking = false }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
@@ -141,7 +134,7 @@ fun LibraryScreen(
             start = 16.dp,
             end = 16.dp,
             top = contentPadding.calculateTopPadding() + 8.dp,
-            bottom = contentPadding.calculateBottomPadding() + if (selecting) 120.dp else 32.dp,
+            bottom = contentPadding.calculateBottomPadding() + 32.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -189,10 +182,6 @@ fun LibraryScreen(
                     }
                 }
                 Spacer(Modifier.width(4.dp))
-                TextButton(onClick = {
-                    selecting = !selecting
-                    if (!selecting) selected.clear()
-                }) { Text(if (selecting) "선택 끝" else "선택") }
                 IconButton(onClick = { shareTitles(context, state.scores) }, enabled = state.scores.isNotEmpty()) {
                     Icon(Icons.Filled.Share, contentDescription = "제목 목록 공유 (CSV)")
                 }
@@ -221,29 +210,6 @@ fun LibraryScreen(
             }
         }
         item { SyncLine(state, shown = results.size) }
-        if (selecting) {
-            item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    AssistChip(
-                        onClick = {
-                            selected.clear()
-                            selected += BatchRequest.needTitle(results.map { it.first }).map { it.id }
-                        },
-                        label = { Text("제목·아티스트 빈 곡") },
-                    )
-                    AssistChip(
-                        onClick = {
-                            selected.clear()
-                            selected += BatchRequest.needChords(results.map { it.first }).map { it.id }
-                        },
-                        label = { Text("코드·키 빈 곡") },
-                    )
-                    AssistChip(onClick = { selected.clear(); selected += results.map { it.first.id } }, label = { Text("보이는 곡 모두") })
-                    AssistChip(onClick = { selected.clear() }, label = { Text("모두 해제") })
-                }
-            }
-        }
-
         if (!state.connected) {
             item {
                 Card(
@@ -266,39 +232,7 @@ fun LibraryScreen(
         }
 
         items(results, key = { it.first.id }) { (score, hit) ->
-            if (selecting) {
-                val on = score.id in selected
-                ScoreRow(score = score, hit = hit, selected = on, onClick = {
-                    if (on) selected.remove(score.id) else selected.add(score.id)
-                })
-            } else {
-                ScoreRow(score = score, hit = hit, onClick = { onOpen(score) })
-            }
-        }
-    }
-
-    if (selecting) {
-        Surface(
-            color = MaterialTheme.colorScheme.background,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-        ) {
-            Column(Modifier.navigationBarsPadding().padding(12.dp)) {
-                Text("${selected.size}곡 선택 · 비어 있는 칸만 채웁니다", style = MaterialTheme.typography.labelMedium)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        enabled = selected.isNotEmpty() && state.connected,
-                        onClick = { onBatchRead(BatchMode.TITLE, selected.toList()) },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("제목 읽기") }
-                    Button(
-                        enabled = selected.isNotEmpty() && state.connected,
-                        onClick = { onBatchRead(BatchMode.CHORDS, selected.toList()) },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("코드·키 읽기") }
-                }
-            }
+            ScoreRow(score = score, hit = hit, onClick = { onOpen(score) })
         }
     }
     }
